@@ -1,5 +1,7 @@
 # YtDlp Telegram Bot
 
+**English** | [Русский](README.ru.md)
+
 ![Banner](https://i.ibb.co/nwnrB9H/icon.png)
 
 # 📖 Description
