@@ -1,33 +1,31 @@
 # YtDlp Telegram Bot
 
-**English** | [Русский](README.ru.md)
-
 ![Banner](https://i.ibb.co/nwnrB9H/icon.png)
 
-# 📖 Description
+# 📖 Описание
 
-Telegram bot that downloads media via [yt-dlp](https://github.com/yt-dlp/yt-dlp):
+Telegram-бот для скачивания медиа через [yt-dlp](https://github.com/yt-dlp/yt-dlp):
 
-- **YouTube** — video (with quality selection) and audio (best quality). Playlist/mix links are ignored.
-- **Instagram**, **TikTok**, **Pinterest** — photos and videos.
-- **X / Twitter** — photos and videos.
-- **VK / VK Video** — videos and clips.
-- **SoundCloud** — music.
+- **YouTube** — видео (с выбором качества) и аудио (в лучшем качестве). Ссылки на плейлисты и миксы игнорируются.
+- **Instagram**, **TikTok**, **Pinterest** — фото и видео.
+- **X / Twitter** — фото и видео.
+- **VK / VK Видео** — видео и клипы.
+- **SoundCloud** — музыка.
 
-Features:
+Возможности:
 
-- Auto-downloads the latest `yt-dlp` binaries into `dlp/` on startup (stable or nightly channel).
-- Optional channel-subscription gate (`CHANNEL_ID`) with extra "subscribe" buttons.
-- Optional Telegram Stars payments (separate prices for regular / age-restricted YouTube / other services).
-- Optional star balance: top up once (10/50/100/200/500/1000 ⭐) and paid downloads are debited from it; without a balance they are billed per download as before. Failed or cancelled downloads are refunded automatically either way.
-- Optional self-hosted Telegram Bot API server for uploads up to 2 GB.
-- Inline admin panel (`/admin`): broadcast, set a user's balance, ban, refund, stats. Link logging with a ban button, automatic DB backups.
-- Inline mode (`@your_bot <link>`), `/cancel` for active downloads.
-- English and Russian interface: new users pick a language on `/start`, existing users get their Telegram app language; change it any time in `/settings` (or the *Settings* button on `/start`).
+- При запуске сам скачивает свежие бинарники `yt-dlp` в `dlp/` (канал stable или nightly).
+- Необязательная проверка подписки на канал (`CHANNEL_ID`) и дополнительные кнопки «подписаться».
+- Необязательная оплата в Telegram Stars (отдельные цены для обычных видео YouTube, видео 18+ и других сервисов).
+- Необязательный баланс звёзд: пополняется один раз (10/50/100/200/500/1000 ⭐), и платные загрузки списываются с него; без баланса каждая загрузка оплачивается отдельно, как раньше. В обоих случаях за неудачные или отменённые загрузки звёзды возвращаются автоматически.
+- Поддержка собственного сервера Telegram Bot API для отправки файлов до 2 ГБ.
+- Админ-панель на inline-кнопках (`/admin`): рассылка, изменение баланса, бан, возврат платежа, статистика. Логирование ссылок с кнопкой бана, автоматические бэкапы базы.
+- Inline-режим (`@your_bot <ссылка>`), `/cancel` для отмены активных загрузок.
+- Интерфейс на английском и русском: новый пользователь выбирает язык на `/start`, у существующих язык берётся из их Telegram; поменять его можно в любой момент в `/settings` (или кнопкой «Настройки» на `/start`).
 
-# ⚙️ Setup
+# ⚙️ Установка
 
-## 1. Install
+## 1. Установка
 
 ```bash
 git clone https://github.com/mercuria-dev/telegram_ytdlp
@@ -37,131 +35,131 @@ source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Python 3.11+ (tested up to 3.14). `yt-dlp` itself is downloaded automatically into `dlp/` on first start — no need to install it.
+Нужен Python 3.11+ (проверено до 3.14). Сам `yt-dlp` скачивается в `dlp/` при первом запуске — ставить его не нужно.
 
-## 2. Create the bot
+## 2. Создание бота
 
-1. Create a bot via [@BotFather](https://t.me/BotFather) and copy the token → `BOT_TOKEN`.
-2. (Optional) Create a channel, add the bot to it as admin, and put its ID into `CHANNEL_ID` — users will have to subscribe before using the bot.
-3. Get your own Telegram user ID (e.g. via [@userinfobot](https://t.me/userinfobot)) → `ADMIN_LIST`.
+1. Создайте бота через [@BotFather](https://t.me/BotFather) и скопируйте токен → `BOT_TOKEN`.
+2. (Необязательно) Создайте канал, добавьте в него бота администратором и укажите ID канала в `CHANNEL_ID` — пользователям придётся подписаться, чтобы скачивать.
+3. Узнайте свой Telegram ID (например, через [@userinfobot](https://t.me/userinfobot)) → `ADMIN_LIST`.
 
-## 3. Cookies (optional, recommended)
+## 3. Cookies (необязательно, но рекомендуется)
 
-Export cookies in **Netscape format** (e.g. with the "Get cookies.txt LOCALLY" browser extension) and put them here:
+Экспортируйте cookies в **формате Netscape** (например, расширением браузера «Get cookies.txt LOCALLY») и положите сюда:
 
-| File                  | Service                                           |
+| Файл                  | Сервис                                            |
 | --------------------- | ------------------------------------------------- |
-| `cookies/youtube.txt` | YouTube (age-restricted / private / limited-access videos) |
+| `cookies/youtube.txt` | YouTube (видео 18+, приватные и с ограниченным доступом) |
 | `cookies/insta.txt`   | Instagram                                         |
 | `cookies/tiktok.txt`  | TikTok                                            |
 | `cookies/twitter.txt` | X / Twitter                                       |
 
-Missing files are simply skipped. The `cookies/` folder is git-ignored.
+Отсутствующие файлы просто пропускаются. Папка `cookies/` в `.gitignore`.
 
-## 4. Configure `.env`
+## 4. Настройка `.env`
 
-Create a `.env` file in the project root (next to `config.py`). Each line is `NAME=value`, no quotes, no spaces around `=`. Lines starting with `#` are comments. Lists are comma-separated without spaces: `ADMIN_LIST=123,456`.
+Создайте файл `.env` в корне проекта (рядом с `config.py`). Каждая строка — `ИМЯ=значение`, без кавычек и без пробелов вокруг `=`. Строки, начинающиеся с `#`, — комментарии. Списки пишутся через запятую без пробелов: `ADMIN_LIST=123,456`.
 
-All variables are listed below. Only **Required** ones are needed to start; everything else has a default.
+Ниже перечислены все переменные. Для запуска нужны только **обязательные**, у остальных есть значения по умолчанию.
 
-### Core
+### Основное
 
-| Variable       | Required | Default | What to put there |
-| -------------- | -------- | ------- | ----------------- |
-| `BOT_TOKEN`    | ✅ yes   | —       | Bot token from @BotFather: `123456:ABC-DEF...` |
-| `ADMIN_LIST`   | ✅ yes   | —       | Telegram user IDs of admins: `123,456`. Admins can use `/mail` and `/dorefund`. |
-| `BOT_API_URL`  | no       | `https://api.telegram.org` | URL of a self-hosted Bot API server, e.g. `http://127.0.0.1:6767`. Enables uploads up to 2 GB. See [Local Bot API server](#local-bot-api-server). Leave empty to use the official API (50 MB upload limit). |
+| Переменная     | Обязательна | По умолчанию | Что указать |
+| -------------- | ----------- | ------------ | ----------- |
+| `BOT_TOKEN`    | ✅ да       | —            | Токен бота от @BotFather: `123456:ABC-DEF...` |
+| `ADMIN_LIST`   | ✅ да       | —            | Telegram ID админов: `123,456`. Админам доступны `/admin`, `/mail`, `/dorefund` и др. |
+| `BOT_API_URL`  | нет         | `https://api.telegram.org` | Адрес собственного сервера Bot API, например `http://127.0.0.1:6767`. Позволяет отправлять файлы до 2 ГБ. См. [Свой сервер Bot API](#свой-сервер-bot-api). Оставьте пустым для официального API (лимит 50 МБ). |
 
-### Channel subscription gate
+### Проверка подписки на канал
 
-| Variable              | Required | Default                | What to put there |
-| --------------------- | -------- | ---------------------- | ----------------- |
-| `CHANNEL_ID`          | no       | — (gate disabled)      | Channel ID the user must be subscribed to: `-1001234567890`. The bot must be an admin of the channel. |
-| `CHANNEL_LINK`        | no       | —                      | Link shown on the subscribe button: `https://t.me/your_channel` |
-| `CHANNEL_NAME`        | no       | `Subscribe to channel` | Text of the subscribe button |
-| `EXTRA_CHANNEL_LINKS` | no       | —                      | Extra links shown as additional buttons (not checked): `https://t.me/one,https://t.me/two` |
-| `EXTRA_CHANNEL_NAMES` | no       | `Channel 1`, `Channel 2`, … | Button texts for `EXTRA_CHANNEL_LINKS`, same order: `News,Chat` |
+| Переменная            | Обязательна | По умолчанию           | Что указать |
+| --------------------- | ----------- | ---------------------- | ----------- |
+| `CHANNEL_ID`          | нет         | — (проверка выключена) | ID канала, на который должен быть подписан пользователь: `-1001234567890`. Бот должен быть админом канала. |
+| `CHANNEL_LINK`        | нет         | —                      | Ссылка на кнопке подписки: `https://t.me/your_channel` |
+| `CHANNEL_NAME`        | нет         | `Subscribe to channel` | Текст кнопки подписки |
+| `EXTRA_CHANNEL_LINKS` | нет         | —                      | Дополнительные ссылки-кнопки (подписка на них не проверяется): `https://t.me/one,https://t.me/two` |
+| `EXTRA_CHANNEL_NAMES` | нет         | `Канал 1`, `Канал 2`, … | Тексты кнопок для `EXTRA_CHANNEL_LINKS` в том же порядке: `Новости,Чат` |
 
-### Logging & backups
+### Логи и бэкапы
 
-| Variable           | Required | Default | What to put there |
-| ------------------ | -------- | ------- | ----------------- |
-| `LOG_CHAT`         | no       | — (off) | Chat/channel ID for logs: `-100987654321`. The bot must be able to post there. When set, every processed link is logged with a ❌BAN button, and `base/db.db` is sent there every 3 hours. |
-| `NO_LOG_WHITELIST` | no       | —       | User IDs whose links are **not** logged: `123,456` |
+| Переменная         | Обязательна | По умолчанию | Что указать |
+| ------------------ | ----------- | ------------ | ----------- |
+| `LOG_CHAT`         | нет         | — (выкл.)    | ID чата/канала для логов: `-100987654321`. Бот должен иметь право туда писать. Если задано, каждая обработанная ссылка логируется с кнопкой ❌BAN, а `base/db.db` отправляется туда каждые 3 часа. |
+| `NO_LOG_WHITELIST` | нет         | —            | ID пользователей, чьи ссылки **не** логируются: `123,456` |
 
-### Telegram Stars payments
+### Оплата Telegram Stars
 
-| Variable                     | Required | Default              | What to put there |
-| ---------------------------- | -------- | -------------------- | ----------------- |
-| `STARS_PRICE`                | no       | `1`                  | Price in ⭐ for a regular YouTube download. `0` = free. |
-| `STARS_PREMIUM_PRICE`        | no       | `5`                  | Price in ⭐ for age-restricted (18+) / limited-access YouTube videos (requires `cookies/youtube.txt`). `0` = free. |
-| `PAID_OTHER_SERVICES`        | no       | `1`                  | `1` — charge Stars for Instagram/TikTok/Pinterest/VK/X/SoundCloud; `0` — keep them free. |
-| `OTHER_SERVICES_STARS_PRICE` | no       | same as `STARS_PRICE` | Price in ⭐ for non-YouTube services |
-| `FREE_WHITELIST`             | no       | —                    | User IDs that never pay: `123,456` |
-| `BALANCE_ENABLED`            | no       | `1`                  | `1` — offer an optional star balance and debit paid downloads from it when it covers the price; `0` — hide it and invoice every download. |
-| `STARS_TOPUP_OPTIONS`        | no       | `10,50,100,200,500,1000` | Top-up amounts in ⭐ offered as buttons under `/balance`. |
+| Переменная                   | Обязательна | По умолчанию         | Что указать |
+| ---------------------------- | ----------- | -------------------- | ----------- |
+| `STARS_PRICE`                | нет         | `1`                  | Цена в ⭐ за обычную загрузку с YouTube. `0` — бесплатно. |
+| `STARS_PREMIUM_PRICE`        | нет         | `5`                  | Цена в ⭐ за видео YouTube 18+ / с ограниченным доступом (нужен `cookies/youtube.txt`). `0` — бесплатно. |
+| `PAID_OTHER_SERVICES`        | нет         | `1`                  | `1` — брать звёзды за Instagram/TikTok/Pinterest/VK/X/SoundCloud; `0` — оставить их бесплатными. |
+| `OTHER_SERVICES_STARS_PRICE` | нет         | как `STARS_PRICE`    | Цена в ⭐ для сервисов кроме YouTube |
+| `FREE_WHITELIST`             | нет         | —                    | ID пользователей, которые никогда не платят: `123,456` |
+| `BALANCE_ENABLED`            | нет         | `1`                  | `1` — предлагать баланс звёзд и списывать с него платные загрузки, если хватает; `0` — скрыть баланс и выставлять счёт за каждую загрузку. |
+| `STARS_TOPUP_OPTIONS`        | нет         | `10,50,100,200,500,1000` | Суммы пополнения в ⭐ — кнопки в `/balance`. |
 
-**How the balance works.** The balance is optional and never blocks anything. When a download costs stars the bot tries the balance first: if it covers the price, the stars are debited and the download starts right away with no invoice to confirm. If the balance can't cover it, Telegram bills that single download exactly as it did before — the user is not asked to top up. `/balance` (or the *My balance* button on `/start`) is where topping up lives.
+**Как работает баланс.** Баланс необязателен и ничего не блокирует. Когда загрузка стоит звёзд, бот сначала пробует баланс: если его хватает, звёзды списываются и загрузка начинается сразу, без подтверждения счёта. Если не хватает, Telegram выставляет счёт за эту одну загрузку, как раньше, — пополнять баланс пользователя не просят. Пополнение — в `/balance` (или кнопкой «Мой баланс» на `/start`).
 
-**Refunds are automatic.** A download that fails, is cancelled, or dies with the bot gives the stars back on its own: to the balance if that is what paid, otherwise through Telegram's `refundStarPayment`. A manual refund button is only attached when the automatic refund could not go through. A top-up itself can be refunded in full as long as it hasn't been spent yet.
+**Возвраты автоматические.** Если загрузка не удалась, отменена или прервалась вместе с ботом, звёзды возвращаются сами: на баланс, если оплата была с него, иначе через `refundStarPayment` в Telegram. Кнопка ручного возврата появляется, только если автоматический возврат не прошёл. Само пополнение можно вернуть целиком, пока оно не потрачено.
 
-Set `BALANCE_ENABLED=0` to hide the balance entirely and bill every download through Telegram.
+`BALANCE_ENABLED=0` полностью скрывает баланс, и каждая загрузка оплачивается через Telegram.
 
-### /start appearance
+### Внешний вид /start
 
-| Variable                    | Required | Default | What to put there |
-| --------------------------- | -------- | ------- | ----------------- |
-| `START_PHOTO_URL`           | no       | —       | Direct image URL sent with `/start` (start text becomes the caption): `https://example.com/banner.jpg` |
-| `CRYPTO_DONATE_INVOICE_URL` | no       | —       | [Crypto Bot](https://t.me/CryptoBot) invoice link shown as a "Donate" button: `https://t.me/CryptoBot?start=invoice-xxxx` |
+| Переменная                  | Обязательна | По умолчанию | Что указать |
+| --------------------------- | ----------- | ------------ | ----------- |
+| `START_PHOTO_URL`           | нет         | —            | Прямая ссылка на картинку для `/start` (текст приветствия станет подписью): `https://example.com/banner.jpg` |
+| `CRYPTO_DONATE_INVOICE_URL` | нет         | —            | Ссылка на счёт [Crypto Bot](https://t.me/CryptoBot) для кнопки «Поддержать»: `https://t.me/CryptoBot?start=invoice-xxxx` |
 
 ### yt-dlp
 
-| Variable                       | Required | Default  | What to put there |
-| ------------------------------ | -------- | -------- | ----------------- |
-| `YTDLP_CHANNEL`                | no       | `stable` | `stable` or `nightly`. Nightly builds get YouTube extractor fixes days/weeks earlier. |
-| `YTDLP_PLATFORM`               | no       | `auto`   | Which binary from `dlp/` to use: `auto`, `linux` or `windows` |
-| `YTDLP_EXECUTABLE`             | no       | —        | Absolute path to your own `yt-dlp` binary. Overrides `dlp/` selection entirely. |
-| `YTDLP_PROXY_URLS`             | no       | —        | Several proxies (comma separated), rotated per yt-dlp run: `http://user:pass@127.0.0.1:3131,http://user:pass@127.0.0.1:3132`. Takes priority over `YTDLP_PROXY_URL`. |
-| `YTDLP_PROXY_URL`              | no       | —        | Proxy for all yt-dlp requests: `http://user:pass@127.0.0.1:8080` or `socks5://user:pass@127.0.0.1:1080` |
-| `YTDLP_JS_RUNTIMES`            | no       | —        | JS runtime for YouTube challenge solving: `node` or `node:C:\Program Files\nodejs\node.exe` |
-| `YTDLP_REMOTE_COMPONENTS`      | no       | —        | Passed to `--remote-components`, e.g. `ejs:github` |
-| `YTDLP_YOUTUBE_CLIENTS`        | no       | `tv`     | YouTube player client(s): `tv`, `web_safari`, … |
-| `YTDLP_YOUTUBE_EXTRACTOR_ARGS` | no       | —        | Extra YouTube extractor args: `player_skip=webpage` |
-| `YTDLP_LOG_LIST_FORMATS`       | no       | `0`      | `1` — run an extra `--list-formats` per request and log it (debug only, slow) |
-| `SHOW_YT_DLP_OUTPUT`           | no       | `1`      | `1` — stream yt-dlp output to console; `0` — silent |
+| Переменная                     | Обязательна | По умолчанию | Что указать |
+| ------------------------------ | ----------- | ------------ | ----------- |
+| `YTDLP_CHANNEL`                | нет         | `stable`     | `stable` или `nightly`. В nightly исправления для YouTube появляются на дни/недели раньше. |
+| `YTDLP_PLATFORM`               | нет         | `auto`       | Какой бинарник из `dlp/` использовать: `auto`, `linux` или `windows` |
+| `YTDLP_EXECUTABLE`             | нет         | —            | Абсолютный путь к своему бинарнику `yt-dlp`. Полностью заменяет выбор из `dlp/`. |
+| `YTDLP_PROXY_URLS`             | нет         | —            | Несколько прокси через запятую, чередуются на каждый запуск yt-dlp: `http://user:pass@127.0.0.1:3131,http://user:pass@127.0.0.1:3132`. Приоритетнее `YTDLP_PROXY_URL`. |
+| `YTDLP_PROXY_URL`              | нет         | —            | Прокси для всех запросов yt-dlp: `http://user:pass@127.0.0.1:8080` или `socks5://user:pass@127.0.0.1:1080` |
+| `YTDLP_JS_RUNTIMES`            | нет         | —            | JS-рантайм для решения челленджей YouTube: `node` или `node:C:\Program Files\nodejs\node.exe` |
+| `YTDLP_REMOTE_COMPONENTS`      | нет         | —            | Передаётся в `--remote-components`, например `ejs:github` |
+| `YTDLP_YOUTUBE_CLIENTS`        | нет         | `tv`         | Клиент(ы) плеера YouTube: `tv`, `web_safari`, … |
+| `YTDLP_YOUTUBE_EXTRACTOR_ARGS` | нет         | —            | Дополнительные аргументы экстрактора YouTube: `player_skip=webpage` |
+| `YTDLP_LOG_LIST_FORMATS`       | нет         | `0`          | `1` — на каждый запрос дополнительно запускать `--list-formats` и писать в лог (только для отладки, медленно) |
+| `SHOW_YT_DLP_OUTPUT`           | нет         | `1`          | `1` — выводить вывод yt-dlp в консоль; `0` — молча |
 
-### Local Bot API server only
+### Только для своего сервера Bot API
 
-| Variable   | Required | Default | What to put there |
-| ---------- | -------- | ------- | ----------------- |
-| `API_ID`   | no*      | —       | `api_id` from [my.telegram.org/apps](https://my.telegram.org/apps) |
-| `API_HASH` | no*      | —       | `api_hash` from the same page |
+| Переменная | Обязательна | По умолчанию | Что указать |
+| ---------- | ----------- | ------------ | ----------- |
+| `API_ID`   | нет*        | —            | `api_id` с [my.telegram.org/apps](https://my.telegram.org/apps) |
+| `API_HASH` | нет*        | —            | `api_hash` с той же страницы |
 
-\* Not used by the bot itself. Required only by `aiogram_server.sh` to start the self-hosted Bot API server.
+\* Сам бот их не использует. Нужны только `aiogram_server.sh` для запуска собственного сервера Bot API.
 
-### Minimal `.env` example
+### Минимальный пример `.env`
 
 ```env
 BOT_TOKEN=123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11
 ADMIN_LIST=123456789
 ```
 
-### Full `.env` example
+### Полный пример `.env`
 
 ```env
-# --- Core ---
+# --- Основное ---
 BOT_TOKEN=123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11
 ADMIN_LIST=123456789,987654321
 BOT_API_URL=http://127.0.0.1:6767
 
-# --- Channel gate ---
+# --- Подписка на канал ---
 CHANNEL_ID=-1001234567890
 CHANNEL_LINK=https://t.me/your_channel
-CHANNEL_NAME=Subscribe to channel
+CHANNEL_NAME=Подписаться на канал
 EXTRA_CHANNEL_LINKS=https://t.me/one,https://t.me/two
-EXTRA_CHANNEL_NAMES=News,Chat
+EXTRA_CHANNEL_NAMES=Новости,Чат
 
-# --- Logging & backups ---
+# --- Логи и бэкапы ---
 LOG_CHAT=-100987654321
 NO_LOG_WHITELIST=123456789
 
@@ -184,64 +182,64 @@ YTDLP_PROXY_URLS=http://user:pass@127.0.0.1:3131,http://user:pass@127.0.0.1:3132
 YTDLP_JS_RUNTIMES=node
 YTDLP_REMOTE_COMPONENTS=ejs:github
 
-# --- Local Bot API server (aiogram_server.sh) ---
+# --- Свой сервер Bot API (aiogram_server.sh) ---
 API_ID=1234567
 API_HASH=0123456789abcdef0123456789abcdef
 ```
 
-## 5. Run
+## 5. Запуск
 
 ```bash
 python main.py
 ```
 
-Auto-restart wrappers that log every run into `logs/runs/` and record exit codes:
+Обёртки с автоперезапуском, которые пишут лог каждого запуска в `logs/runs/` и сохраняют коды выхода:
 
 ```bash
 ./restart_bot.sh        # Linux
 restart_bot.bat         # Windows
 ```
 
-Logs: `logs/bot.log` (rotating), `logs/restart.log`, `logs/runs/bot_<timestamp>.log`.
+Логи: `logs/bot.log` (с ротацией), `logs/restart.log`, `logs/runs/bot_<время>.log`.
 
-## Local Bot API server
+## Свой сервер Bot API
 
-The official Bot API limits uploads to 50 MB. A self-hosted server raises it to 2 GB.
+Официальный Bot API ограничивает отправку файлов 50 МБ. Собственный сервер поднимает лимит до 2 ГБ.
 
-1. Get `API_ID` / `API_HASH` at [my.telegram.org/apps](https://my.telegram.org/apps) and put them into `.env`.
-2. Start the server (Docker, listens on `127.0.0.1:6767`):
+1. Получите `API_ID` / `API_HASH` на [my.telegram.org/apps](https://my.telegram.org/apps) и впишите их в `.env`.
+2. Запустите сервер (Docker, слушает `127.0.0.1:6767`):
    ```bash
    ./aiogram_server.sh
    ```
-3. Set `BOT_API_URL=http://127.0.0.1:6767` in `.env` and restart the bot.
+3. Укажите `BOT_API_URL=http://127.0.0.1:6767` в `.env` и перезапустите бота.
 
-> Note: a bot token can be logged in to only one Bot API server at a time. If you move back to the official API, call `https://api.telegram.org/bot<TOKEN>/logOut` first.
+> Важно: токен бота может быть авторизован только на одном сервере Bot API одновременно. Чтобы вернуться на официальный API, сначала вызовите `https://api.telegram.org/bot<TOKEN>/logOut`.
 
-# 🚀 Usage
+# 🚀 Использование
 
-**Users**
+**Пользователи**
 
-- `/start` — start, then paste a link.
-- `/balance` (or `/topup`) — show your star balance and top it up by 10/50/100/200/500/1000 ⭐.
-- `/cancel` — cancel your active downloads.
-- `/settings` (or `/language`) — choose the bot language (English / Русский).
-- Inline: `@your_bot <link>` in any chat.
+- `/start` — начать, затем отправить ссылку.
+- `/balance` (или `/topup`) — посмотреть баланс звёзд и пополнить его на 10/50/100/200/500/1000 ⭐.
+- `/cancel` — отменить активные загрузки.
+- `/settings` (или `/language`) — выбрать язык бота (English / Русский).
+- Inline: `@your_bot <ссылка>` в любом чате.
 
-**Admins** (IDs from `ADMIN_LIST`)
+**Админы** (ID из `ADMIN_LIST`)
 
-- `/admin` (or `/panel`, or the *Admin panel* button on `/start`) — inline admin panel:
-  - **Broadcast** — send a message (text/photo/video/animation, formatting preserved) to every user, with a confirmation step.
-  - **Set balance** — overwrite a user's star balance: send `user_id amount`, or `user_id` alone to look it up. The ledger records the difference, and the user is notified.
-  - **Ban user** — send a `user_id` to ban them in `CHANNEL_ID`.
-  - **Refund** — send a `payment_id` or `charge_id` to refund a Stars payment.
-  - **Stats** — users, active downloads, balance holders, stars held and paid, refunds.
+- `/admin` (или `/panel`, или кнопка «Админ-панель» на `/start`) — админ-панель:
+  - **Рассылка** — отправить сообщение (текст/фото/видео/анимацию, форматирование сохраняется) всем пользователям, с подтверждением.
+  - **Изменить баланс** — задать баланс звёзд пользователя: отправьте `user_id сумма` или только `user_id`, чтобы посмотреть. В журнал пишется разница, пользователь получает уведомление.
+  - **Забанить** — отправьте `user_id`, чтобы забанить пользователя в `CHANNEL_ID`.
+  - **Возврат** — отправьте `payment_id` или `charge_id`, чтобы вернуть платёж Stars.
+  - **Статистика** — пользователи, активные загрузки, держатели баланса, звёзды на балансах и полученные, возвраты.
 
-  Inside any prompt, `/cancel` or the *Cancel* button returns to the panel.
+  В любом запросе панели `/cancel` или кнопка «Отмена» возвращает в панель.
 
-The equivalent commands still work directly:
+Те же действия доступны командами:
 
-- `/mail` — broadcast a message (text/media, HTML formatting preserved) to all users. Send `/cancel` to abort.
-- `/dorefund <payment_id_or_charge_id>` — refund a Stars payment. Refunding a top-up takes the stars back off the balance first, and is refused if they've already been spent.
-- `/addbalance <user_id> <amount>` — grant stars (a negative amount takes them away).
-- `/getbalance <user_id>` — show a user's balance.
-- ❌BAN button in `LOG_CHAT` — ban the user in the channel.
+- `/mail` — рассылка сообщения (текст/медиа, HTML-форматирование сохраняется) всем пользователям. `/cancel` — отмена.
+- `/dorefund <payment_id_или_charge_id>` — вернуть платёж Stars. При возврате пополнения звёзды сначала списываются с баланса; если они уже потрачены, возврат отклоняется.
+- `/addbalance <user_id> <сумма>` — начислить звёзды (отрицательная сумма — списать).
+- `/getbalance <user_id>` — показать баланс пользователя.
+- Кнопка ❌BAN в `LOG_CHAT` — забанить пользователя в канале.
