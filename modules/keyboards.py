@@ -4,6 +4,7 @@ from aiogram import types
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import ReplyKeyboardRemove
 import config
+from modules.i18n import t, LANGS, LANG_NAMES
 
 # Bot API 9.4+
 # https://core.telegram.org/bots/api#inlinekeyboardbutton
@@ -117,7 +118,7 @@ def sub_kb():
         )
     
     for i, link in enumerate(config.extra_channel_links):
-        name = config.extra_channel_names[i] if i < len(config.extra_channel_names) else f"Channel {i+1}"
+        name = config.extra_channel_names[i] if i < len(config.extra_channel_names) else t("channel_n", n=i + 1)
         kb.row(
             _ikb(
                 name,
@@ -129,7 +130,7 @@ def sub_kb():
 
     kb.row(
         _ikb(
-            "Check subscription",
+            t("btn_check_sub"),
             callback_data="check_subscription",
             style="success",
             icon_custom_emoji_id=EMOJI["check"],
@@ -142,24 +143,21 @@ def remove_kb():
     return ReplyKeyboardRemove()
 
 
-def start_kb(is_admin: bool = False) -> types.ReplyKeyboardRemove | types.InlineKeyboardMarkup:
+def start_kb(is_admin: bool = False) -> types.InlineKeyboardMarkup:
     """Start keyboard.
 
     Shows the balance button when the balance is enabled, a donate button when
-    CRYPTO_DONATE_INVOICE_URL is set, and an admin entry for admins only.
-    Otherwise, keeps previous behavior (remove reply keyboard).
+    CRYPTO_DONATE_INVOICE_URL is set, settings, and an admin entry for admins only.
     """
 
     donate_url = getattr(config, "crypto_donate_invoice_url", None)
     balance_on = getattr(config, "balance_enabled", False)
-    if not donate_url and not balance_on and not is_admin:
-        return remove_kb()
 
     kb = InlineKeyboardBuilder()
     if balance_on:
         kb.row(
             _ikb(
-                "My balance",
+                t("btn_balance"),
                 callback_data="balance:show",
                 style="primary",
                 icon_custom_emoji_id=EMOJI.get("gem"),
@@ -168,16 +166,17 @@ def start_kb(is_admin: bool = False) -> types.ReplyKeyboardRemove | types.Inline
     if donate_url:
         kb.row(
             _ikb(
-                "Donate (Crypto Bot)",
+                t("btn_donate"),
                 url=donate_url,
                 style="success",
                 icon_custom_emoji_id=EMOJI.get("gem"),
             )
         )
+    kb.row(_ikb(t("btn_settings"), callback_data="settings:show"))
     if is_admin:
         kb.row(
             _ikb(
-                "Admin panel",
+                t("btn_admin"),
                 callback_data="admin:home",
                 style="danger",
                 icon_custom_emoji_id=EMOJI.get("ban"),
@@ -186,26 +185,42 @@ def start_kb(is_admin: bool = False) -> types.ReplyKeyboardRemove | types.Inline
     return kb.as_markup()
 
 
+def lang_kb(origin: str = "set", current: str | None = None) -> types.InlineKeyboardMarkup:
+    """Language buttons. `origin` is "start" (first /start) or "set" (settings)."""
+    kb = InlineKeyboardBuilder()
+    kb.row(*[
+        _ikb(
+            ("✅ " if code == current else "") + LANG_NAMES[code],
+            callback_data=f"lang:{code}:{origin}",
+            style="primary" if code == current else None,
+        )
+        for code in LANGS
+    ])
+    if origin == "set":
+        kb.row(_ikb(t("btn_close"), callback_data="settings:close", icon_custom_emoji_id=EMOJI.get("no")))
+    return kb.as_markup()
+
+
 def admin_kb() -> types.InlineKeyboardMarkup:
     """Main admin panel."""
     kb = InlineKeyboardBuilder()
     kb.row(
-        _ikb("Broadcast", callback_data="admin:mail", style="primary",
+        _ikb(t("btn_adm_mail"), callback_data="admin:mail", style="primary",
              icon_custom_emoji_id=EMOJI.get("subscribe")),
-        _ikb("Set balance", callback_data="admin:balance", style="primary",
+        _ikb(t("btn_adm_balance"), callback_data="admin:balance", style="primary",
              icon_custom_emoji_id=EMOJI.get("gem")),
     )
     kb.row(
-        _ikb("Ban user", callback_data="admin:ban", style="danger",
+        _ikb(t("btn_adm_ban"), callback_data="admin:ban", style="danger",
              icon_custom_emoji_id=EMOJI.get("ban")),
-        _ikb("Refund", callback_data="admin:refund",
+        _ikb(t("btn_adm_refund"), callback_data="admin:refund",
              icon_custom_emoji_id=EMOJI.get("rocket")),
     )
     kb.row(
-        _ikb("Stats", callback_data="admin:stats", style="success",
+        _ikb(t("btn_adm_stats"), callback_data="admin:stats", style="success",
              icon_custom_emoji_id=EMOJI.get("check")),
     )
-    kb.row(_ikb("Close", callback_data="admin:close", icon_custom_emoji_id=EMOJI.get("no")))
+    kb.row(_ikb(t("btn_close"), callback_data="admin:close", icon_custom_emoji_id=EMOJI.get("no")))
     return kb.as_markup()
 
 
@@ -214,7 +229,7 @@ def admin_back_kb(cancel: bool = False) -> types.InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.row(
         _ikb(
-            "Cancel" if cancel else "Back",
+            t("btn_cancel") if cancel else t("btn_back"),
             callback_data="admin:home",
             style="danger" if cancel else None,
             icon_custom_emoji_id=EMOJI.get("no"),
@@ -246,7 +261,7 @@ def balance_kb(options: list[int] | None = None) -> types.InlineKeyboardMarkup:
 
     kb.row(
         _ikb(
-            "Close",
+            t("btn_close"),
             callback_data="balance:close",
             icon_custom_emoji_id=EMOJI.get("no"),
         )
@@ -254,16 +269,16 @@ def balance_kb(options: list[int] | None = None) -> types.InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def cancel_download_btn(download_id: str, *, text: str = "Cancel download") -> types.InlineKeyboardButton:
+def cancel_download_btn(download_id: str, *, text: str | None = None) -> types.InlineKeyboardButton:
     return _ikb(
-        text,
+        text or t("btn_cancel_download"),
         callback_data=f"cancel_download:{download_id}",
         style="danger",
         icon_custom_emoji_id=EMOJI.get("no"),
     )
 
 
-def cancel_download_kb(download_id: str, *, text: str = "Cancel download") -> types.InlineKeyboardMarkup:
+def cancel_download_kb(download_id: str, *, text: str | None = None) -> types.InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.row(cancel_download_btn(download_id, text=text))
     return kb.as_markup()
@@ -289,7 +304,7 @@ SPLIT_TOGGLE_CB = "ytsplit"
 
 
 def split_toggle_text(count: int, enabled: bool) -> str:
-    return f"{'☑️' if enabled else '⬜️'} Split into chapters ({count})"
+    return t("split_toggle", mark='☑️' if enabled else '⬜️', count=count)
 
 
 def youtube_formats_kb(
@@ -353,7 +368,7 @@ def youtube_formats_kb(
     if not best_by_note:
         kb.row(
             _ikb(
-                label_for("Audio", is_audio=True),
+                label_for(t("audio"), is_audio=True),
                 callback_data=f"youtube_download:audio:0:audio{suffix}",
                 style="primary",
                 icon_custom_emoji_id=EMOJI["audio"],
@@ -374,7 +389,7 @@ def youtube_formats_kb(
             icon = EMOJI.get("p720")
         rows.append((label_for(note), f"youtube_download:{format_id}:{size}:{note}{suffix}", icon))
 
-    rows.append((label_for("Audio", is_audio=True), f"youtube_download:audio:0:audio{suffix}", EMOJI.get("audio")))
+    rows.append((label_for(t("audio"), is_audio=True), f"youtube_download:audio:0:audio{suffix}", EMOJI.get("audio")))
 
     n = len(rows)
     red_rows: set[int] = set()
@@ -406,7 +421,7 @@ def youtube_formats_kb(
 
     kb.row(
         _ikb(
-            "Cancel",
+            t("btn_cancel"),
             callback_data="delete_formats_msg",
             icon_custom_emoji_id=EMOJI.get("no"),
         )
@@ -432,13 +447,13 @@ def chapters_kb(chapters, selected, sizes, limit: int, page: int = 0):
 
     for i in range(first, min(first + CHAPTERS_PER_PAGE, len(chapters))):
         ch = chapters[i]
-        title = str(ch.get("title") or f"Chapter {i + 1}")
+        title = str(ch.get("title") or t("chapter_n", n=i + 1))
         if len(title) > 32:
             title = title[:31] + "…"
         length = _hms(ch["end"] - ch["start"])
         size = sizes[i] if i < len(sizes) else 0
         if size and size > limit:
-            kb.row(_ikb(f"⛔️ {title} · {length} · too big", callback_data=f"ytch:big:{i}"))
+            kb.row(_ikb(f"⛔️ {title} · {length} · {t('ch_too_big')}", callback_data=f"ytch:big:{i}"))
             continue
         mark = "✅" if i in selected else "▫️"
         size_txt = f" · ~{human_size(size)}" if size else ""
@@ -453,20 +468,20 @@ def chapters_kb(chapters, selected, sizes, limit: int, page: int = 0):
 
     allowed = [i for i in range(len(chapters)) if not (i < len(sizes) and sizes[i] and sizes[i] > limit)]
     if allowed and all(i in selected for i in allowed):
-        kb.row(_ikb("Clear selection", callback_data="ytch:none"))
+        kb.row(_ikb(t("ch_clear"), callback_data="ytch:none"))
     else:
-        kb.row(_ikb("Select all", callback_data="ytch:all", icon_custom_emoji_id=EMOJI.get("check")))
+        kb.row(_ikb(t("ch_all"), callback_data="ytch:all", icon_custom_emoji_id=EMOJI.get("check")))
 
     if selected:
         total = sum(sizes[i] for i in selected if i < len(sizes) and sizes[i])
         total_txt = f" · ~{human_size(total)}" if total else ""
-        kb.row(_ikb(f"Download {len(selected)}{total_txt}", callback_data="ytch:go", style="success"))
+        kb.row(_ikb(t("ch_download", n=len(selected), total=total_txt), callback_data="ytch:go", style="success"))
     else:
-        kb.row(_ikb("Pick chapters to download", callback_data="ytch:noop"))
+        kb.row(_ikb(t("ch_pick"), callback_data="ytch:noop"))
 
     kb.row(
-        _ikb("Back", callback_data="ytch:back"),
-        _ikb("Cancel", callback_data="delete_formats_msg", icon_custom_emoji_id=EMOJI.get("no")),
+        _ikb(t("btn_back"), callback_data="ytch:back"),
+        _ikb(t("btn_cancel"), callback_data="delete_formats_msg", icon_custom_emoji_id=EMOJI.get("no")),
     )
     return kb.as_markup()
 
@@ -475,13 +490,13 @@ def confirm_mail_kb():
     kb = InlineKeyboardBuilder()
     kb.row(
         _ikb(
-            "Yes",
+            t("btn_yes"),
             callback_data="mailer:1",
             style="success",
             icon_custom_emoji_id=EMOJI["check"],
         ),
         _ikb(
-            "No",
+            t("btn_no"),
             callback_data="mailer:0",
             style="danger",
             icon_custom_emoji_id=EMOJI["no"],

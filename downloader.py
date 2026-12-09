@@ -26,6 +26,7 @@ import json
 import requests
 from urllib.parse import quote, urlsplit, urlunsplit
 from modules.keyboards import cancel_download_kb, tge, human_size
+from modules.i18n import t, reason as reason_text
 
 db = DataBase()
 
@@ -444,7 +445,7 @@ def cancel_download_process(download_id: str):
     try:
         pid = db.get_download_pid(download_id)
         if not pid:
-            return False, "PID not found"
+            return False, t("pid_not_found")
         
         try:
             if os.name == 'nt':  # Windows
@@ -459,7 +460,7 @@ def cancel_download_process(download_id: str):
                             subprocess.run(['taskkill', '/PID', str(pid), '/T'], 
                                          capture_output=True, timeout=5)
                         except:
-                            return False, "No permission to terminate process"
+                            return False, t("no_permission_kill")
             else:  # Unix/Linux
                 os.kill(pid, signal.SIGKILL)
             
@@ -467,15 +468,15 @@ def cancel_download_process(download_id: str):
             
             db.update_download_status(download_id, "cancelled")
             
-            return True, "Download cancelled successfully"
+            return True, t("cancel_success")
         except ProcessLookupError:
             db.update_download_status(download_id, "cancelled")
-            return True, "Process already terminated"
+            return True, t("already_terminated")
         except Exception as e:
-            return False, f"Failed to cancel process: {str(e)}"
+            return False, t("cancel_proc_failed", error=str(e))
             
     except Exception as e:
-        return False, f"Error cancelling download: {str(e)}"
+        return False, t("cancel_proc_error", error=str(e))
 
 
 def generate_download_id(user_id: int) -> str:
@@ -492,11 +493,7 @@ def send_download_started_message(chat_id: int, download_id: str, url: str):
         url_api = f"{config.telegram_api_base}/bot{config.bot_token}/sendMessage"
         data = {
             "chat_id": str(chat_id),
-            "text": (
-                f"{tge('rocket', '🚀')} Starting download...\n\n"
-                f"Link: {html.escape(url[:100])}...\n\n"
-                "You can cancel the download if you selected the wrong link."
-            ),
+            "text": t("dl_starting", rocket=tge('rocket', '🚀'), link=html.escape(url[:100])),
             "parse_mode": "HTML",
             "reply_markup": json.dumps(keyboard.model_dump(by_alias=True, exclude_none=True)),
             "disable_web_page_preview": True
@@ -655,12 +652,12 @@ def _refund_balance_spend(payload_str: str) -> tuple[str | None, bool]:
     except (IndexError, ValueError):
         amount = 0
     if ok:
-        return f"\n\n↩️ {amount} ⭐ refunded to your balance. Balance: {new_balance} ⭐", True
+        return t("refund_to_balance", amount=amount, balance=new_balance), True
     if reason == "Already refunded":
         return None, True
     # A manual button would run this same code, so offering one wouldn't help.
     print(f"Balance refund failed for {payload_str}: {reason}")
-    return f"\n\n⚠️ Couldn't refund {amount} ⭐ automatically ({reason}). Please contact the admin.", True
+    return t("refund_auto_failed", amount=amount, reason=reason_text(reason)), True
 
 
 def _refund_invoice_payment(payload_str: str) -> tuple[str | None, bool]:
@@ -688,7 +685,7 @@ def _refund_invoice_payment(payload_str: str) -> tuple[str | None, bool]:
         db.mark_payment_refunded(payload_str)
     except Exception as e:
         print(f"mark_payment_refunded failed for {payload_str}: {e}")
-    return f"\n\n↩️ {int(amount or 0)} ⭐ refunded to Telegram.", True
+    return t("refund_to_tg", amount=int(amount or 0)), True
 
 
 def auto_refund_payment(payment_payload: str | None) -> tuple[str | None, bool]:
@@ -733,7 +730,7 @@ def bot_api_send_message(chat_id: int | str, text: str, payment_payload: str | N
                 reply_markup = {
                     "inline_keyboard": [[
                         {
-                            "text": f"🔄 Refund {pay_price}⭐",
+                            "text": t("btn_refund", amount=pay_price),
                             "callback_data": f"refund:{payment_payload}",
                         }
                     ]]
@@ -1084,7 +1081,7 @@ def download_audio(video_url, output_path, chat_id, thumb, bot_username, payment
 
         if last_exc is not None:
             msg = str(last_exc)
-            bot_api_send_message(chat_id, f"Download failed after {max_retries} attempts: {msg}")
+            bot_api_send_message(chat_id, t("dl_failed_attempts", n=max_retries, error=msg))
             db.set_work(user_id_for_work or chat_id, 0)
             delete_file(output_path)
             return
@@ -1126,7 +1123,7 @@ def download_audio(video_url, output_path, chat_id, thumb, bot_username, payment
             )
         except Exception as e:
             print(f"Failed to send audio: {e}")
-            bot_api_send_message(chat_id, f"Send failed: {e}")
+            bot_api_send_message(chat_id, t("send_failed", error=e))
             db.set_work(user_id_for_work or chat_id, 0)
             try:
                 delete_file(output_path)
@@ -1140,7 +1137,7 @@ def download_audio(video_url, output_path, chat_id, thumb, bot_username, payment
             except Exception:
                 pass
     except Exception as e:
-        bot_api_send_message(chat_id, f"Download error: {e}", payment_payload)
+        bot_api_send_message(chat_id, t("dl_error", error=e), payment_payload)
     db.set_work(user_id_for_work or chat_id, 0)
     try:
         delete_file(output_path)
@@ -1471,10 +1468,10 @@ def simple_downloader_with_cancel(url, output_path, chat_id, domain, video_forma
                 # Загрузка была отменена
                 final_status = "cancelled"
                 if start_message_id:
-                    update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} Загрузка отменена пользователем.")
+                    update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} {t('dl_cancelled_user')}")
                 # No file was delivered, so give any charged stars back.
                 if payment_payload:
-                    bot_api_send_message(chat_id, "Download cancelled.", payment_payload)
+                    bot_api_send_message(chat_id, t("dl_cancelled"), payment_payload)
                 db.set_work(user_id_for_work or chat_id, 0)
                 delete_file(output_path)
                 return
@@ -1491,8 +1488,8 @@ def simple_downloader_with_cancel(url, output_path, chat_id, domain, video_forma
                 error_msg += f"\nLog: {log_path}"
             
             if start_message_id:
-                update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} Ошибка загрузки: {html.escape(error_msg)}")
-            bot_api_send_message(chat_id, f"Download failed: {error_msg}", payment_payload)
+                update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} {t('dl_error_status', error=html.escape(error_msg))}")
+            bot_api_send_message(chat_id, t("dl_failed", error=error_msg), payment_payload)
             
             db.set_work(user_id_for_work or chat_id, 0)
             delete_file(output_path)
@@ -1500,7 +1497,7 @@ def simple_downloader_with_cancel(url, output_path, chat_id, domain, video_forma
 
         # Обновляем сообщение о успешной загрузке
         if start_message_id:
-            update_download_message(chat_id, start_message_id, f"{tge('check', '✅')} Загрузка завершена. Отправляю файл...")
+            update_download_message(chat_id, start_message_id, f"{tge('check', '✅')} {t('dl_done_sending')}")
 
         try:
             ck = select_cookiefile(url)
@@ -1539,7 +1536,7 @@ def simple_downloader_with_cancel(url, output_path, chat_id, domain, video_forma
         except Exception as e:
             print(f"Failed to send video: {e}")
             final_status = "failed"
-            bot_api_send_message(chat_id, f"Send failed: {e}", payment_payload)
+            bot_api_send_message(chat_id, t("send_failed", error=e), payment_payload)
 
     except Exception as e:
         final_status = "failed"
@@ -1557,7 +1554,7 @@ def simple_downloader_with_cancel(url, output_path, chat_id, domain, video_forma
                 bot_api_send_file('sendPhoto', 'photo', output_path, chat_id)
         except Exception:
             # Prefer Bot API error notification
-            bot_api_send_message(chat_id, f"Download error: {e}", payment_payload)
+            bot_api_send_message(chat_id, t("dl_error", error=e), payment_payload)
     finally:
         # Обновляем статус в БД
         if download_id:
@@ -1573,10 +1570,10 @@ def simple_downloader_with_cancel(url, output_path, chat_id, domain, video_forma
         if final_status != "completed" and payment_payload:
             note, settled = auto_refund_payment(payment_payload)
             if note:
-                bot_api_send_message(chat_id, f"Download didn't complete.{note}")
+                bot_api_send_message(chat_id, t("dl_incomplete", note=note))
             elif not settled:
                 # Still owed a refund — send one message that carries the button.
-                bot_api_send_message(chat_id, "Download didn't complete.", payment_payload)
+                bot_api_send_message(chat_id, t("dl_incomplete", note=""), payment_payload)
 
         db.set_work(user_id_for_work or chat_id, 0)
         delete_file(output_path)
@@ -1681,7 +1678,7 @@ def simple_downloader(url, output_path, chat_id, domain, video_format=None, titl
 
         if last_exc is not None:
             msg = str(last_exc)
-            bot_api_send_message(chat_id, f"Download failed after {max_retries} attempts: {msg}", payment_payload)
+            bot_api_send_message(chat_id, t("dl_failed_attempts", n=max_retries, error=msg), payment_payload)
             db.set_work(user_id_for_work or chat_id, 0)
             delete_file(output_path)
             return
@@ -1722,7 +1719,7 @@ def simple_downloader(url, output_path, chat_id, domain, video_format=None, titl
             )
         except Exception as e:
             print(f"Failed to send video: {e}")
-            bot_api_send_message(chat_id, f"Send failed: {e}", payment_payload)
+            bot_api_send_message(chat_id, t("send_failed", error=e), payment_payload)
             db.set_work(user_id_for_work or chat_id, 0)
             try:
                 delete_file(output_path)
@@ -1744,7 +1741,7 @@ def simple_downloader(url, output_path, chat_id, domain, video_format=None, titl
                 bot_api_send_file('sendPhoto', 'photo', output_path, chat_id)
         except Exception:
             # Prefer Bot API error notification
-            bot_api_send_message(chat_id, f"Download error: {e}", payment_payload)
+            bot_api_send_message(chat_id, t("dl_error", error=e), payment_payload)
     db.set_work(user_id_for_work or chat_id, 0)
     delete_file(output_path)
 
@@ -1826,10 +1823,10 @@ def download_audio_with_cancel(video_url, output_path, chat_id, thumb, bot_usern
                 # Загрузка была отменена
                 final_status = "cancelled"
                 if start_message_id:
-                    update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} Загрузка отменена пользователем.")
+                    update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} {t('dl_cancelled_user')}")
                 # No file was delivered, so give any charged stars back.
                 if payment_payload:
-                    bot_api_send_message(chat_id, "Download cancelled.", payment_payload)
+                    bot_api_send_message(chat_id, t("dl_cancelled"), payment_payload)
                 db.set_work(user_id_for_work or chat_id, 0)
                 delete_file(output_path)
                 return
@@ -1841,8 +1838,8 @@ def download_audio_with_cancel(video_url, output_path, chat_id, thumb, bot_usern
                 error_msg += f"\nLast output: {output_lines[-1] if output_lines else 'No output'}"
             
             if start_message_id:
-                update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} Ошибка загрузки: {html.escape(error_msg)}")
-            bot_api_send_message(chat_id, f"Download failed: {error_msg}", payment_payload)
+                update_download_message(chat_id, start_message_id, f"{tge('no', '❌')} {t('dl_error_status', error=html.escape(error_msg))}")
+            bot_api_send_message(chat_id, t("dl_failed", error=error_msg), payment_payload)
             
             db.set_work(user_id_for_work or chat_id, 0)
             delete_file(output_path)
@@ -1850,7 +1847,7 @@ def download_audio_with_cancel(video_url, output_path, chat_id, thumb, bot_usern
 
         # Обновляем сообщение о успешной загрузке
         if start_message_id:
-            update_download_message(chat_id, start_message_id, f"{tge('check', '✅')} Загрузка завершена. Отправляю файл...")
+            update_download_message(chat_id, start_message_id, f"{tge('check', '✅')} {t('dl_done_sending')}")
 
         possible_thumb = None
         for ext in ('.jpg', '.jpeg', '.webp', '.png'):
@@ -1890,7 +1887,7 @@ def download_audio_with_cancel(video_url, output_path, chat_id, thumb, bot_usern
         except Exception as e:
             print(f"Failed to send audio: {e}")
             final_status = "failed"
-            bot_api_send_message(chat_id, f"Send failed: {e}", payment_payload)
+            bot_api_send_message(chat_id, t("send_failed", error=e), payment_payload)
 
         if audio_thumb and os.path.exists(audio_thumb) and (audio_thumb != produced_mp3):
             try:
@@ -1900,7 +1897,7 @@ def download_audio_with_cancel(video_url, output_path, chat_id, thumb, bot_usern
                 
     except Exception as e:
         final_status = "failed"
-        bot_api_send_message(chat_id, f"Download error: {e}", payment_payload)
+        bot_api_send_message(chat_id, t("dl_error", error=e), payment_payload)
     finally:
         # Обновляем статус в БД
         if download_id:
@@ -1916,10 +1913,10 @@ def download_audio_with_cancel(video_url, output_path, chat_id, thumb, bot_usern
         if final_status != "completed" and payment_payload:
             note, settled = auto_refund_payment(payment_payload)
             if note:
-                bot_api_send_message(chat_id, f"Download didn't complete.{note}")
+                bot_api_send_message(chat_id, t("dl_incomplete", note=note))
             elif not settled:
                 # Still owed a refund — send one message that carries the button.
-                bot_api_send_message(chat_id, "Download didn't complete.", payment_payload)
+                bot_api_send_message(chat_id, t("dl_incomplete", note=""), payment_payload)
 
         db.set_work(user_id_for_work or chat_id, 0)
         try:
@@ -2019,8 +2016,8 @@ def download_chapters_with_cancel(url, output_path, chat_id, domain, video_forma
             if _download_cancelled(download_id):
                 final_status = "cancelled"
                 break
-            ch_title = str(ch.get('title') or f"Chapter {idx}")
-            status(f"{tge('rocket', '🚀')} Downloading chapter {idx}/{total}: {html.escape(ch_title[:80])}")
+            ch_title = str(ch.get('title') or t("chapter_n", n=idx))
+            status(f"{tge('rocket', '🚀')} {t('dl_chapter_status', idx=idx, total=total, title=html.escape(ch_title[:80]))}")
 
             piece_base = f"{base}_ch{idx:03d}"
             started = time.time()
@@ -2047,12 +2044,12 @@ def download_chapters_with_cancel(url, output_path, chat_id, domain, video_forma
                 pieces.append(piece)
             if proc.returncode != 0 or not piece:
                 reason = last_lines[-1] if last_lines else _rc_to_reason(proc.returncode)
-                skipped.append(f"{ch_title} (download failed: {reason[:120]})")
+                skipped.append(t("ch_dl_failed", title=ch_title, reason=reason[:120]))
                 continue
 
             size = os.path.getsize(piece)
             if size > limit:
-                skipped.append(f"{ch_title} ({human_size(size)} — over the {human_size(limit)} limit)")
+                skipped.append(t("ch_over_limit", title=ch_title, size=human_size(size), limit=human_size(limit)))
                 delete_file(piece)
                 continue
 
@@ -2079,7 +2076,7 @@ def download_chapters_with_cancel(url, output_path, chat_id, domain, video_forma
                 sent += 1
             except Exception as e:
                 print(f"Failed to send chapter {idx}: {e}")
-                skipped.append(f"{ch_title} (send failed)")
+                skipped.append(t("ch_send_failed", title=ch_title))
             finally:
                 delete_file(piece)
 
@@ -2087,15 +2084,15 @@ def download_chapters_with_cancel(url, output_path, chat_id, domain, video_forma
             final_status = "completed" if sent else "failed"
 
         if skipped:
-            lines = "\n".join(f"• {t}" for t in skipped[:30])
-            bot_api_send_message(chat_id, f"Sent {sent} of {total} chapters. Not sent:\n{lines}")
+            lines = "\n".join(f"• {s}" for s in skipped[:30])
+            bot_api_send_message(chat_id, t("ch_partial", sent=sent, total=total, lines=lines))
     except Exception as e:
         final_status = "failed"
         print(f"Chapter download error: {e}")
-        bot_api_send_message(chat_id, f"Download failed: {str(e)[:500]}", payment_payload)
+        bot_api_send_message(chat_id, t("dl_failed", error=str(e)[:500]), payment_payload)
     finally:
         if final_status == "cancelled":
-            bot_api_send_message(chat_id, "Download cancelled.", payment_payload if not sent else None)
+            bot_api_send_message(chat_id, t("dl_cancelled"), payment_payload if not sent else None)
         if download_id:
             db.update_download_status(download_id, final_status)
             db.remove_active_download(download_id)
@@ -2106,9 +2103,9 @@ def download_chapters_with_cancel(url, output_path, chat_id, domain, video_forma
         if not sent and final_status != "completed" and payment_payload:
             note, settled = auto_refund_payment(payment_payload)
             if note:
-                bot_api_send_message(chat_id, f"Download didn't complete.{note}")
+                bot_api_send_message(chat_id, t("dl_incomplete", note=note))
             elif not settled:
-                bot_api_send_message(chat_id, "Download didn't complete.", payment_payload)
+                bot_api_send_message(chat_id, t("dl_incomplete", note=""), payment_payload)
 
         db.set_work(user_id_for_work or chat_id, 0)
         for path in pieces + [info_path, base + '_audio.jpg']:

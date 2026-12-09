@@ -21,6 +21,7 @@ Features:
 - Optional self-hosted Telegram Bot API server for uploads up to 2 GB.
 - Inline admin panel (`/admin`): broadcast, set a user's balance, ban, refund, stats. Link logging with a ban button, automatic DB backups.
 - Inline mode (`@your_bot <link>`), `/cancel` for active downloads.
+- English and Russian interface: new users pick a language on `/start`, existing users get their Telegram app language; change it any time in `/settings` (or the *Settings* button on `/start`).
 
 # ⚙️ Setup
 
@@ -221,6 +222,7 @@ The official Bot API limits uploads to 50 MB. A self-hosted server raises it to 
 - `/start` — start, then paste a link.
 - `/balance` (or `/topup`) — show your star balance and top it up by 10/50/100/200/500/1000 ⭐.
 - `/cancel` — cancel your active downloads.
+- `/settings` (or `/language`) — choose the bot language (English / Русский).
 - Inline: `@your_bot <link>` in any chat.
 
 **Admins** (IDs from `ADMIN_LIST`)

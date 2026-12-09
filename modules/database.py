@@ -79,6 +79,12 @@ class DataBase:
                 cursor.execute("ALTER TABLE users ADD COLUMN balance INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
                 pass
+            # Bot language: NULL = user from before languages (detected from
+            # Telegram on next visit), '' = new user who hasn't chosen yet (migration)
+            try:
+                cursor.execute("ALTER TABLE users ADD COLUMN lang TEXT")
+            except sqlite3.OperationalError:
+                pass
             # Paid amount in stars, so a refunded top-up can be taken back off the balance (migration)
             try:
                 cursor.execute("ALTER TABLE payments ADD COLUMN amount INTEGER NOT NULL DEFAULT 0")
@@ -91,7 +97,15 @@ class DataBase:
 
     # команды
     def add_user(self, user_id):
-        self.insert_delete_request(f"insert into users (user_id) values ({user_id})")
+        # lang '' marks a new user: /start asks them to pick a language.
+        self.insert_delete_request("INSERT INTO users (user_id, lang) VALUES (?, '')", (user_id,))
+
+    def get_lang_row(self, user_id):
+        """(lang,) for a known user, None if there is no such user."""
+        return self.select_request("SELECT lang FROM users WHERE user_id = ?", (user_id,), one=True)
+
+    def set_lang(self, user_id, lang: str):
+        self.insert_delete_request("UPDATE users SET lang = ? WHERE user_id = ?", (lang, user_id))
 
     def get_user(self, user_id):
         # Explicit columns: callers unpack this as (user_id, work), so `SELECT *`

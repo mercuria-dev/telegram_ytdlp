@@ -27,6 +27,7 @@ from aiogram.fsm.context import FSMContext
 from downloader import *
 from downloader import generate_download_id, cancel_download_process, send_download_started_message, update_download_message
 import threading
+import contextvars
 import traceback
 import requests
 import random
@@ -39,6 +40,15 @@ from modules import dlp_manager
 from modules import scheduler
 from modules import subscription
 from modules.keyboards import ban_kb
+from modules import i18n
+from modules.i18n import t
+from modules.middleware.i18n import I18nMiddleware
+
+def ctx_thread(target, args=()) -> threading.Thread:
+    """Thread that keeps the caller's context (the user's bot language)."""
+    ctx = contextvars.copy_context()
+    return threading.Thread(target=ctx.run, args=(target, *args))
+
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
@@ -295,22 +305,11 @@ def get_balance(user_id: int) -> int:
 
 
 def balance_paid_note(user_id: int, amount: int) -> str:
-    return f"Paid {int(amount)} ⭐ from balance.\nBalance left: {get_balance(user_id)} ⭐"
+    return t("paid_from_balance", amount=int(amount), balance=get_balance(user_id))
 
 
 def balance_text(user_id: int) -> str:
-    balance = get_balance(user_id)
-    lines = [
-        f"{tge('gem', '💎')} <b>Your balance: {balance} ⭐</b>",
-        "",
-        "The balance is optional. When it covers the price, a paid download is "
-        "charged from it automatically — no invoice to confirm each time. "
-        "Otherwise you just pay for that one download with Stars as usual.",
-        "If a download fails or you cancel it, the stars are returned.",
-        "",
-        "Choose how many stars to add:",
-    ]
-    return "\n".join(lines)
+    return t("balance_text", gem=tge('gem', '💎'), balance=get_balance(user_id))
 
 
 def is_admin(user_id) -> bool:
@@ -345,9 +344,9 @@ async def download_allowed(bot, chat, user, reply_to_message_id: int | None = No
 
     if is_group_chat(chat):
         mention = f"<a href='tg://user?id={user.id}'>{html.escape(user.first_name or 'User')}</a>"
-        text = f"{mention}, to download videos here, please subscribe to the channel."
+        text = t("sub_prompt_group", mention=mention)
     else:
-        text = "To download videos, please subscribe to the channel."
+        text = t("sub_prompt")
     try:
         await bot.send_message(
             chat_id=chat.id,
@@ -410,7 +409,7 @@ async def charge_service_download(
         return False, None
 
     service_name = service_display_name(domain)
-    item_title = item_title or f'{service_name} download'
+    item_title = item_title or t('svc_download', service=service_name)
 
     balance_ref = charge_balance(message.from_user.id, item_price)
     if balance_ref:
@@ -443,35 +442,18 @@ async def charge_service_download(
         await message.bot.send_invoice(
             chat_id=message.chat.id,
             title=item_title,
-            description=f'Pay {item_price} ⭐ to download',
+            description=t('pay_to_download', price=item_price),
             payload=payload,
             provider_token=None,
             currency='XTR',
             prices=prices,
         )
     except Exception as e:
-        await message.answer("Couldn't create invoice. Please try again later.")
+        await message.answer(t("invoice_failed"))
         print(f"Service invoice error: {e}")
         return True, None
 
     return True, None
-
-start_msg = (
-    "<tg-emoji emoji-id=\"5373230968943420212\">⭐</tg-emoji> Good Day!\n"
-    "This is an <a href=\"https://github.com/mercuria-dev/telegram_ytdlp\">open-source video downloader</a> on telegram\n"
-    "This bot can download:\n\n"
-    "Photos and videos from Instagram and TikTok.\n"
-    "Videos (with quality selection) and audio (in the best quality) from YouTube.\n"
-    "Music from SoundCloud.\n"
-    "\n"
-    "Paid downloads are billed in Telegram Stars. Optionally top up a balance with "
-    "/balance and they get charged from it automatically instead. "
-    "If a download fails, the stars come back either way.\n"
-    "\n"
-    "If you want to support the project, you can donate via Crypto Bot.\n"
-    "Press the button below.\n"
-)
-
 
 def load_deeplink_context(token: str) -> tuple[str | None, dict | None]:
     raw = db.get_deeplink(token)
@@ -491,8 +473,9 @@ def load_deeplink_context(token: str) -> tuple[str | None, dict | None]:
         return raw, {"link": raw}
     return None, None
 
-async def send_start_message(message: Message):
-    kb = start_kb(is_admin=is_admin(message.from_user.id))
+async def send_start_message(message: Message, user_id: int | None = None):
+    kb = start_kb(is_admin=is_admin(user_id or message.from_user.id))
+    start_msg = t("start_msg")
     photo_url = getattr(config, 'start_photo_url', None)
     if photo_url:
         try:
@@ -511,7 +494,7 @@ async def welcome(message: Message, state: FSMContext):
         token = parts[1] 
         link, _ = load_deeplink_context(token)
         if not link:
-            await message.answer("Link is invalid or expired.")
+            await message.answer(t("link_invalid"))
             return
         try:
             db.delete_deeplink(token)
@@ -519,7 +502,72 @@ async def welcome(message: Message, state: FSMContext):
             pass
         await process_link_message(message, state, link)
         return
+    await send_start_or_language(message)
+
+
+async def send_start_or_language(message: Message):
+    """A new user picks the bot language first; everyone else gets /start."""
+    if not is_group_chat(message.chat) and i18n.needs_choice(message.from_user.id):
+        await message.answer(t("choose_lang"), reply_markup=lang_kb("start"))
+        return
     await send_start_message(message)
+
+
+def settings_text() -> str:
+    return t("settings_text", lang=i18n.LANG_NAMES[i18n.current()])
+
+
+async def settings_command(message: Message):
+    await message.answer(settings_text(), reply_markup=lang_kb("set", i18n.current()))
+
+
+async def settings_callback(call: CallbackQuery):
+    action = call.data.split(":", 1)[1] if ":" in call.data else "show"
+    if action == "close":
+        try:
+            await call.message.delete()
+        except Exception:
+            pass
+        await call.answer()
+        return
+    text, kb = settings_text(), lang_kb("set", i18n.current())
+    try:
+        # The /start message may be a photo, and in a group it isn't ours to overwrite.
+        if call.message and call.message.text and not is_group_chat(call.message.chat):
+            await call.message.edit_text(text, reply_markup=kb)
+        elif call.message:
+            await call.message.answer(text, reply_markup=kb)
+        else:
+            await call.bot.send_message(call.from_user.id, text, reply_markup=kb)
+    except Exception as e:
+        print(f"settings_callback error: {e}")
+    await call.answer()
+
+
+async def language_callback(call: CallbackQuery):
+    """lang:<code>:<start|set> - save the language picked by this user."""
+    parts = call.data.split(":")
+    code = parts[1] if len(parts) > 1 else ""
+    origin = parts[2] if len(parts) > 2 else "set"
+    if code not in i18n.LANGS:
+        await call.answer()
+        return
+    i18n.set_user_lang(call.from_user.id, code)
+    i18n.set_current(code)  # the rest of this update speaks the new language
+    await call.answer(t("lang_saved"))
+    if not call.message:
+        return
+    if origin == "start":
+        try:
+            await call.message.delete()
+        except Exception:
+            pass
+        await send_start_message(call.message, user_id=call.from_user.id)
+        return
+    try:
+        await call.message.edit_text(settings_text(), reply_markup=lang_kb("set", code))
+    except TelegramBadRequest:
+        pass
 
 def video_chapters(info_dict: dict) -> list[dict]:
     """Chapters from yt-dlp info as plain {start, end, title}; [] unless there are 2+."""
@@ -533,7 +581,7 @@ def video_chapters(info_dict: dict) -> list[dict]:
             continue
         if end - start < 1:
             continue
-        title = str(ch.get('title') or '').strip() or f"Chapter {len(out) + 1}"
+        title = str(ch.get('title') or '').strip() or t("chapter_n", n=len(out) + 1)
         out.append({'start': start, 'end': end, 'title': title[:200]})
     return out if len(out) >= 2 else []
 
@@ -583,7 +631,7 @@ async def split_toggle_callback(call: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     chapters = data.get('yt_chapters') or []
     if not chapters or not call.message or not call.message.reply_markup:
-        await call.answer("Send me link again", show_alert=True)
+        await call.answer(t("send_link_again"), show_alert=True)
         return
     enabled = not data.get('split')
     await state.update_data(split=enabled)
@@ -596,7 +644,7 @@ async def split_toggle_callback(call: CallbackQuery, state: FSMContext):
         await call.message.edit_reply_markup(reply_markup=AioInlineKeyboardMarkup(inline_keyboard=rows))
     except TelegramBadRequest:
         pass
-    await call.answer("Now pick a quality, then the chapters" if enabled else None)
+    await call.answer(t("split_hint") if enabled else None)
 
 
 async def open_chapter_picker(call: CallbackQuery, state: FSMContext, data: dict, fmt, size, note):
@@ -614,7 +662,7 @@ async def open_chapter_picker(call: CallbackQuery, state: FSMContext, data: dict
             reply_markup=chapters_kb(chapters, [], sizes, upload_limit_bytes(), 0))
     except TelegramBadRequest:
         pass
-    await call.answer(f"{note or 'Audio'}: choose chapters")
+    await call.answer(t("choose_chapters", note=note or t("audio")))
 
 
 async def chapters_callback(call: CallbackQuery, state: FSMContext):
@@ -622,7 +670,7 @@ async def chapters_callback(call: CallbackQuery, state: FSMContext):
     chapters = data.get('yt_chapters') or []
     pick = data.get('yt_pick')
     if not chapters or not pick or not call.message:
-        await call.answer("Send me link again", show_alert=True)
+        await call.answer(t("send_link_again"), show_alert=True)
         return
 
     parts = call.data.split(":")
@@ -639,8 +687,7 @@ async def chapters_callback(call: CallbackQuery, state: FSMContext):
     if action == "big":
         i = int(parts[2])
         await call.answer(
-            f"This chapter is about {human_size(sizes[i])}, over the {human_size(limit)} limit. "
-            f"Go back and pick a lower quality.", show_alert=True)
+            t("ch_big_alert", size=human_size(sizes[i]), limit=human_size(limit)), show_alert=True)
         return
     if action == "back":
         markup = data.get('yt_formats_markup')
@@ -655,16 +702,16 @@ async def chapters_callback(call: CallbackQuery, state: FSMContext):
     if action == "go":
         picked = [chapters[i] for i in sorted(selected) if i in allowed and i < len(chapters)]
         if not picked:
-            await call.answer("Pick at least one chapter", show_alert=True)
+            await call.answer(t("pick_one_chapter"), show_alert=True)
             return
         _, work = db.get_user(call.from_user.id)
         if work == 1:
-            await call.answer("Wait while your video is downloading", show_alert=True)
+            await call.answer(t("wait_download"), show_alert=True)
             return
         if not await download_allowed(call.bot, call.message.chat, call.from_user):
             await call.answer()
             return
-        await call.answer(f"Downloading {len(picked)} chapter(s)...")
+        await call.answer(t("downloading_chapters", n=len(picked)))
         await start_youtube_download(
             call, state,
             link=data['link'], domain=data['domain'], video_path=data['video_path'],
@@ -698,9 +745,9 @@ async def youtube_download(call: CallbackQuery, state: FSMContext):
     _, work = db.get_user(call.from_user.id)
     if work == 1:
         if call.message:
-            await call.message.answer("Wait while your video is downloading")
+            await call.message.answer(t("wait_download"))
         else:
-            await call.answer("Wait while your video is downloading")
+            await call.answer(t("wait_download"))
         return
 
     # In a group someone else may tap a menu that was opened for another user.
@@ -734,7 +781,7 @@ async def youtube_download(call: CallbackQuery, state: FSMContext):
             except Exception:
                 context = None
         if not context:
-            await call.answer("Send me link again", show_alert=True)
+            await call.answer(t("send_link_again"), show_alert=True)
             return
         link = context.get('link')
         domain = context.get('domain')
@@ -807,9 +854,9 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
     # In chapter mode every piece is checked on its own instead.
     if not chapters and int(size) >= upload_limit_bytes():
         if call.message:
-            await call.message.answer("File is too large. Try another")
+            await call.message.answer(t("too_large"))
         else:
-            await call.answer("File is too large. Try another")
+            await call.answer(t("too_large"))
         return 
 
     is_whitelisted = is_free_user(call.from_user.id)
@@ -863,9 +910,9 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
             'chapters': chapters,
         })
         suffix = ":prem" if premium_mode else ""
-        item_title = ("YouTube Audio" if format == "audio" else f"YouTube {note or 'video'}") + (" • Premium" if premium_mode else "")
+        item_title = (t("yt_audio_item") if format == "audio" else f"YouTube {note or t('video')}") + (" • Premium" if premium_mode else "")
         if chapters:
-            item_title += f" • {len(chapters)} chapters"
+            item_title += t("yt_chapters_item", n=len(chapters))
         prices = [LabeledPrice(label=item_title, amount=item_price)]
         payload = f"yt:{'audio' if format == 'audio' else 'video'}:{format}:{call.from_user.id}{suffix}:{payment_nonce()}"
         await state.update_data(purchase_payload=payload)
@@ -874,7 +921,7 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
             await call.bot.send_invoice(
                 chat_id=target_chat_id,
                 title=item_title,
-                description=f"Pay {item_price} ⭐ to download",
+                description=t("pay_to_download", price=item_price),
                 payload=payload,
                 provider_token=None,
                 currency="XTR",
@@ -882,9 +929,9 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
             )
         except Exception as e:
             if call.message:
-                await call.message.answer("Couldn't create invoice. Please try again later.")
+                await call.message.answer(t("invoice_failed"))
             else:
-                await call.answer("Couldn't create invoice. Open the bot in PM and try again.", show_alert=True)
+                await call.answer(t("invoice_failed_pm"), show_alert=True)
             print(f"Invoice error: {e}")
         return
 
@@ -915,7 +962,7 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
     else:
         # In inline mode just answer callback
         try:
-            await call.answer("Download started...")
+            await call.answer(t("download_started"))
         except:
             pass
 
@@ -932,7 +979,7 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
     )
 
     if chapters:
-        threading.Thread(
+        ctx_thread(
             target=download_chapters_with_cancel,
             args=(link, video_path, target_chat_id, domain, format, purchase_title, thumbnail_path,
                   chapters, call.from_user.id, download_id, balance_ref),
@@ -940,7 +987,7 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
     elif format != "audio":
         title_for_send = title  # Используем title из context или data
         # Используем новую функцию с поддержкой отмены
-        my_thread = threading.Thread(
+        my_thread = ctx_thread(
             target=simple_downloader_with_cancel, 
             args=(link, video_path, target_chat_id, domain, format, title_for_send, 
                   thumbnail_path, call.from_user.id, sess_id, download_id, balance_ref)
@@ -951,7 +998,7 @@ async def start_youtube_download(call: CallbackQuery, state: FSMContext, *, link
         bot_info = await call.bot.get_me()
         bot_username = bot_info.username
         # Используем новую функцию с поддержкой отмены
-        my_thread = threading.Thread(
+        my_thread = ctx_thread(
             target=download_audio_with_cancel, 
             args=(link, audio_path, target_chat_id, thumbnail_path, bot_username, 
                   call.from_user.id, sess_id, download_id, balance_ref)
@@ -964,7 +1011,7 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
         if domain:
             # Ignore YouTube playlist/mix links with list= to prevent heavy playlist parsing
             if domain and 'youtu' in domain and is_youtube_playlist_like(link):
-                await message.answer("Please send a direct video link without the list= parameter (playlists are ignored).")
+                await message.answer(t("playlist_ignored"))
                 return
             link, domain = normalize_vk_link(link, domain)
             if domain == "vk.com":
@@ -974,7 +1021,7 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
                     return
             _, work = db.get_user(message.from_user.id)
             if work == 1:
-                await message.answer("Wait while your video is downloading")
+                await message.answer(t("wait_download"))
                 return
             # Subscription is checked here, before any yt-dlp work or quality
             # menu, rather than on every message.
@@ -999,7 +1046,7 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
             info_dict, ytlog = get_video_formats(link, domain)
             live = info_dict.get('is_live', False)
             if live:
-                await message.answer("Live streams are restricted!")
+                await message.answer(t("live_restricted"))
                 return
             title_orig = info_dict.get('title', 'No name')
 
@@ -1038,7 +1085,7 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
                     thumbnail_path=thumbnail_path,
                     title=title_orig,
                     fmt='audio',
-                    item_title=f'{service_display_name(domain)} Audio',
+                    item_title=t('svc_audio', service=service_display_name(domain)),
                 )
                 if handled:
                     return
@@ -1063,14 +1110,14 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
                     message_id=message_id,
                     payment_ref=balance_ref,
                 )
-                my_thread = threading.Thread(target=download_audio_with_cancel, args=(link, audio_path, message.chat.id, thumbnail_path, bot_username, message.from_user.id, str(message.chat.id), download_id, balance_ref))
+                my_thread = ctx_thread(target=download_audio_with_cancel, args=(link, audio_path, message.chat.id, thumbnail_path, bot_username, message.from_user.id, str(message.chat.id), download_id, balance_ref))
                 my_thread.start()
                 return
             elif domain.find("youtu") > -1:
                 formats = info_dict.get('formats', [])
                 live = info_dict.get('is_live', False)
                 if live:
-                    await message.answer("Live streams are restricted!")
+                    await message.answer(t("live_restricted"))
                     return
 
                 thumbnail_url = info_dict.get('thumbnail')
@@ -1130,9 +1177,9 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
                 caption_text = "<tg-emoji emoji-id=\"5375309569905938163\">⭐</tg-emoji>"+title
                 if premium_mode:
                     if premium_price_enabled and not is_whitelisted:
-                        caption_text += f"\n\nNote: This video is age-restricted (18+) or has limited access on YouTube and is only accessible with cookies. All download options require {config.stars_premium_price} ⭐."
+                        caption_text += t("premium_note_paid", price=config.stars_premium_price)
                     else:
-                        caption_text += "\n\nNote: This video is age-restricted (18+) or has limited access on YouTube and is only accessible with cookies."
+                        caption_text += t("premium_note")
 
                 # Telegram photo caption limit is 1024 chars
                 caption_for_photo = caption_text[:1024]
@@ -1174,7 +1221,7 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
                         thumbnail_path=None,
                         title=title_orig,
                         fmt=None,
-                        item_title=f'{service_display_name(domain)} download',
+                        item_title=t('svc_download', service=service_display_name(domain)),
                     )
                     if handled:
                         return
@@ -1198,7 +1245,7 @@ async def process_link_message(message: Message, state: FSMContext, link: str):
                         message_id=message_id,
                         payment_ref=balance_ref,
                     )
-                    my_thread = threading.Thread(target=simple_downloader_with_cancel, args=(link, video_path, message.chat.id, domain, None, title_orig, None, message.from_user.id, str(message.chat.id), download_id, balance_ref))
+                    my_thread = ctx_thread(target=simple_downloader_with_cancel, args=(link, video_path, message.chat.id, domain, None, title_orig, None, message.from_user.id, str(message.chat.id), download_id, balance_ref))
                     my_thread.start()
                 else:
                     await send_start_message(message)
@@ -1221,7 +1268,7 @@ async def all(message: Message, state: FSMContext):
         if not link:
             if chat_type in ("group", "supergroup"):
                 return
-            await send_start_message(message)
+            await send_start_or_language(message)
             return
         domain = get_domain(link)
         if not is_supported_domain(domain):
@@ -1234,7 +1281,7 @@ async def all(message: Message, state: FSMContext):
             # Ignore playlist/mix; in private chat inform user, in groups stay silent
             if chat_type in ("group", "supergroup"):
                 return
-            await message.answer("YouTube playlist/mix links are ignored. Please send a direct link like https://youtube.com/watch?v=ID without list=.")
+            await message.answer(t("playlist_ignored_private"))
             return
         await process_link_message(message, state, link)
     except:
@@ -1260,7 +1307,7 @@ async def balance_callback(call: CallbackQuery):
         return
 
     if not balance_enabled():
-        await call.answer("Balance is disabled", show_alert=True)
+        await call.answer(t("balance_disabled"), show_alert=True)
         return
 
     text = balance_text(call.from_user.id)
@@ -1286,27 +1333,26 @@ async def balance_callback(call: CallbackQuery):
 
 async def topup_callback(call: CallbackQuery):
     if not balance_enabled():
-        await call.answer("Balance is disabled", show_alert=True)
+        await call.answer(t("balance_disabled"), show_alert=True)
         return
 
     try:
         amount = int(call.data.split(":", 1)[1])
     except Exception:
-        await call.answer("Invalid amount", show_alert=True)
+        await call.answer(t("invalid_amount"), show_alert=True)
         return
 
     # Only the advertised amounts, so a crafted callback can't invent its own price.
     if amount not in topup_options():
-        await call.answer("Invalid amount", show_alert=True)
+        await call.answer(t("invalid_amount"), show_alert=True)
         return
 
     payload = f"topup:{amount}:{call.from_user.id}:{payment_nonce()}"
-    title = f"Top up {amount} ⭐"
+    title = t("topup_title", amount=amount)
     invoice = dict(
         title=title,
         # Whoever pays is the one credited, so "your" is accurate in a group too.
-        description=f"Add {amount} ⭐ to your balance in this bot. "
-                    f"Paid downloads are then charged automatically.",
+        description=t("topup_desc", amount=amount),
         payload=payload,
         provider_token=None,
         currency="XTR",
@@ -1324,18 +1370,18 @@ async def topup_callback(call: CallbackQuery):
         print(f"Top-up invoice error in chat {target_chat_id}: {e}")
 
     if target_chat_id == call.from_user.id:
-        await call.answer("Couldn't create invoice. Please try again later.", show_alert=True)
+        await call.answer(t("invoice_failed"), show_alert=True)
         return
 
     # The chat wouldn't take the invoice (permissions, or a chat type Telegram
     # refuses to bill in) — fall back to PM rather than losing the top-up.
     try:
         await call.bot.send_invoice(chat_id=call.from_user.id, **invoice)
-        await call.answer("Invoice sent to you in a private message.", show_alert=True)
+        await call.answer(t("invoice_sent_pm"), show_alert=True)
     except Exception as e:
         print(f"Top-up invoice PM fallback error: {e}")
         await call.answer(
-            "Couldn't create invoice here. Open the bot in PM and use /balance.",
+            t("invoice_failed_here"),
             show_alert=True,
         )
 
@@ -1347,23 +1393,23 @@ async def admin_add_balance(message: Message):
 
     parts = (message.text or "").split()
     if len(parts) < 3:
-        await message.answer("Usage: <code>/addbalance user_id amount</code>")
+        await message.answer(t("addbalance_usage"))
         return
 
     try:
         target_id = int(parts[1])
         amount = int(parts[2])
     except ValueError:
-        await message.answer("user_id and amount must be numbers")
+        await message.answer(t("addbalance_nan"))
         return
 
     new_balance = db.add_balance(target_id, amount, kind='admin', ref=f"admin:{message.from_user.id}")
-    await message.answer(f"Balance of <code>{target_id}</code> is now {new_balance} ⭐")
+    await message.answer(t("balance_now", uid=target_id, balance=new_balance))
     try:
         await message.bot.send_message(
             target_id,
-            f"Your balance was {'topped up by' if amount >= 0 else 'reduced by'} "
-            f"{abs(amount)} ⭐.\nBalance: {new_balance} ⭐",
+            t("balance_topped_by_admin" if amount >= 0 else "balance_reduced_by_admin",
+              lang=i18n.user_lang(target_id), amount=abs(amount), balance=new_balance),
         )
     except Exception:
         pass
@@ -1376,15 +1422,15 @@ async def admin_show_balance(message: Message):
 
     parts = (message.text or "").split()
     if len(parts) < 2:
-        await message.answer("Usage: <code>/getbalance user_id</code>")
+        await message.answer(t("getbalance_usage"))
         return
     try:
         target_id = int(parts[1])
     except ValueError:
-        await message.answer("user_id must be a number")
+        await message.answer(t("uid_nan"))
         return
 
-    await message.answer(f"Balance of <code>{target_id}</code>: {get_balance(target_id)} ⭐")
+    await message.answer(t("balance_of", uid=target_id, balance=get_balance(target_id)))
 
 
 async def pre_checkout_handler(pre_checkout_q: PreCheckoutQuery):
@@ -1405,7 +1451,7 @@ async def credit_topup(message: Message, payload: str, charge_id: str | None, pa
         amount = paid_amount
 
     if amount <= 0:
-        await message.answer("Top-up failed: invalid amount. Contact the admin.")
+        await message.answer(t("topup_invalid"))
         return
 
     try:
@@ -1418,12 +1464,10 @@ async def credit_topup(message: Message, payload: str, charge_id: str | None, pa
     kb = None
     if charge_id:
         kb = AioInlineKeyboardMarkup(
-            inline_keyboard=[[AioInlineKeyboardButton(text=f"🔄 Refund {amount}⭐", callback_data=f"refund:{payload}")]]
+            inline_keyboard=[[AioInlineKeyboardButton(text=t("btn_refund", amount=amount), callback_data=f"refund:{payload}")]]
         )
     await message.answer(
-        f"Balance topped up by {amount} ⭐ ✅\n"
-        f"Your balance: {new_balance} ⭐\n\n"
-        "Just send a link — paid downloads are now charged from the balance.",
+        t("topup_done", amount=amount, balance=new_balance),
         reply_markup=kb,
     )
 
@@ -1456,8 +1500,7 @@ async def on_successful_payment(message: Message, state: FSMContext):
             except Exception as e:
                 print(f"Failed to save stray payment: {e}")
             await message.answer(
-                f"Couldn't find your order, so {paid_amount} ⭐ were added to your balance.\n"
-                f"Your balance: {credited} ⭐\n\nPlease send the link again.",
+                t("order_lost", amount=paid_amount, balance=credited),
             )
             return
 
@@ -1480,7 +1523,7 @@ async def on_successful_payment(message: Message, state: FSMContext):
         fmt = purchase['format']
 
         db.set_work(message.from_user.id, 1)
-        await message.answer("Payment received ✅\nStarting download...")
+        await message.answer(t("payment_received"))
 
         download_id = generate_download_id(message.from_user.id)
         message_id = send_download_started_message(message.chat.id, download_id, link)
@@ -1497,13 +1540,13 @@ async def on_successful_payment(message: Message, state: FSMContext):
         )
 
         if purchase.get('chapters'):
-            thread = threading.Thread(
+            thread = ctx_thread(
                 target=download_chapters_with_cancel,
                 args=(link, video_path, message.chat.id, domain, fmt, purchase['title'], thumbnail_path,
                       purchase['chapters'], message.from_user.id, download_id, payload),
             )
         elif fmt != 'audio':
-            thread = threading.Thread(
+            thread = ctx_thread(
                 target=simple_downloader_with_cancel,
                 args=(link, video_path, message.chat.id, domain, fmt, purchase['title'], thumbnail_path, message.from_user.id, str(message.chat.id), download_id, payload),
             )
@@ -1511,7 +1554,7 @@ async def on_successful_payment(message: Message, state: FSMContext):
             audio_path = f"downloads/{title}.mp3"
             bot_info = await message.bot.get_me()
             bot_username = bot_info.username
-            thread = threading.Thread(
+            thread = ctx_thread(
                 target=download_audio_with_cancel,
                 args=(link, audio_path, message.chat.id, thumbnail_path, bot_username, message.from_user.id, str(message.chat.id), download_id, payload),
             )
@@ -1529,11 +1572,11 @@ async def on_successful_payment(message: Message, state: FSMContext):
                     or (config.stars_premium_price if (":prem" in str(payload)) else config.stars_price)
                 )
                 kb = AioInlineKeyboardMarkup(
-                    inline_keyboard=[[AioInlineKeyboardButton(text=f"🔄 Refund {pay_price}⭐", callback_data=f"refund:{payload}")]]
+                    inline_keyboard=[[AioInlineKeyboardButton(text=t("btn_refund", amount=pay_price), callback_data=f"refund:{payload}")]]
                 )
-            await message.answer("Payment processing error. You can request a refund.", reply_markup=kb)
+            await message.answer(t("payment_error_refund"), reply_markup=kb)
         except Exception:
-            await message.answer("Payment processing error. Please try again.")
+            await message.answer(t("payment_error"))
 
 
 async def refund_star_payment(bot_token: str, user_id: int, charge_id: str) -> bool:
@@ -1552,13 +1595,13 @@ async def refund_star_payment(bot_token: str, user_id: int, charge_id: str) -> b
 
 async def refund_payment_record(record) -> tuple[bool, str]:
     if not record:
-        return False, "Payment not found"
+        return False, t("payment_not_found")
 
     payment_id, user_id, payload, charge_id, status, amount = record
     if status == 'refunded':
-        return False, "Already refunded"
+        return False, t("already_refunded")
     if not charge_id:
-        return False, "Payment has no Telegram charge id"
+        return False, t("no_charge_id")
 
     amount = int(amount or 0)
     is_topup = str(payload).startswith("topup:")
@@ -1566,29 +1609,26 @@ async def refund_payment_record(record) -> tuple[bool, str]:
         # Take the stars back off the balance before returning them, so a user
         # can't refund a top-up they have already spent on downloads.
         if amount <= 0:
-            return False, "Top-up has no recorded amount"
+            return False, t("topup_no_amount")
         if not db.spend_balance(user_id, amount, f"refund-topup:{payload}"):
-            return False, (
-                f"Balance is only {db.get_balance(user_id)} ⭐ — "
-                f"the {amount} ⭐ top-up has already been spent and can't be refunded."
-            )
+            return False, t("topup_spent", balance=db.get_balance(user_id), amount=amount)
 
     ok = await refund_star_payment(config.bot_token, user_id, charge_id)
     if not ok:
         if is_topup:
             # Telegram refused: put the stars back so the balance stays honest.
             db.add_balance(user_id, amount, kind='topup', ref=f"refund-failed:{payload}")
-        return False, "Couldn't refund ⭐. Please try again later."
+        return False, t("refund_failed")
 
     db.mark_payment_refunded(payload)
-    return True, f"Refund completed ✅\nPayment ID: {payment_id}\nUser ID: {user_id}"
+    return True, t("refund_done_admin", pid=payment_id, uid=user_id)
 
 
 async def refund_handler(call: CallbackQuery):
     try:
         _, payload = call.data.split(":", 1)
     except Exception:
-        await call.answer("Invalid request", show_alert=True)
+        await call.answer(t("invalid_request"), show_alert=True)
         return
 
     # A download paid from the balance has no Telegram charge — give the stars back
@@ -1596,13 +1636,13 @@ async def refund_handler(call: CallbackQuery):
     if payload.startswith("bal:"):
         parts = payload.split(":")
         if len(parts) < 4 or parts[1] != str(call.from_user.id):
-            await call.answer("This is not your payment", show_alert=True)
+            await call.answer(t("not_your_payment"), show_alert=True)
             return
         ok, reason, new_balance = db.refund_balance_spend(payload)
         if not ok:
-            await call.answer(reason, show_alert=True)
+            await call.answer(i18n.reason(reason), show_alert=True)
             return
-        text = f"Refunded to balance ✅\nYour balance: {new_balance} ⭐"
+        text = t("refunded_to_balance", balance=new_balance)
         try:
             await call.message.edit_text(text)
         except Exception:
@@ -1611,20 +1651,20 @@ async def refund_handler(call: CallbackQuery):
 
     rec = db.get_payment_by_payload(payload)
     if not rec:
-        await call.answer("Payment not found", show_alert=True)
+        await call.answer(t("payment_not_found"), show_alert=True)
         return
 
     _id, user_id, _payload, charge_id, status, _amount = rec
     if user_id != call.from_user.id:
-        await call.answer("This is not your payment", show_alert=True)
+        await call.answer(t("not_your_payment"), show_alert=True)
         return
 
     ok, text = await refund_payment_record(rec)
     if ok:
         try:
-            await call.message.edit_text("Refund completed ✅")
+            await call.message.edit_text(t("refund_done"))
         except Exception:
-            await call.answer("Refund completed ✅", show_alert=True)
+            await call.answer(t("refund_done"), show_alert=True)
     else:
         await call.answer(text, show_alert=True)
 
@@ -1635,7 +1675,7 @@ async def admin_do_refund(message: Message):
 
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        await message.answer("Usage: <code>/dorefund payment_id_or_charge_id</code>")
+        await message.answer(t("dorefund_usage"))
         return
 
     transaction_id = parts[1].strip()
@@ -1652,27 +1692,11 @@ async def admin_do_refund(message: Message):
 # ------------------------------------------------------------------ admin panel
 
 def admin_panel_text() -> str:
-    return (
-        f"{tge('ban', '🔨')} <b>Admin panel</b>\n\n"
-        "Broadcast — send a message to every user.\n"
-        "Set balance — overwrite someone's star balance.\n"
-        "Ban user — ban them in the channel.\n"
-        "Refund — refund a Stars payment by id.\n"
-        "Stats — bot counters."
-    )
+    return t("admin_panel", icon=tge('ban', '🔨'))
 
 
 def admin_stats_text() -> str:
-    st = db.admin_stats()
-    return (
-        f"{tge('check', '📊')} <b>Stats</b>\n\n"
-        f"Users: <b>{st['users']}</b>\n"
-        f"Downloading now: <b>{st['working']}</b> (active jobs: {st['active_downloads']})\n\n"
-        f"Balance holders: <b>{st['holders']}</b>\n"
-        f"Stars on balances: <b>{st['balance_total']} ⭐</b>\n\n"
-        f"Payments: <b>{st['payments']}</b> (refunded: {st['refunded']})\n"
-        f"Stars kept: <b>{st['stars_paid']} ⭐</b>"
-    )
+    return t("admin_stats", icon=tge('check', '📊'), **db.admin_stats())
 
 
 async def show_admin_panel(call: CallbackQuery) -> None:
@@ -1701,7 +1725,7 @@ async def admin_panel_command(message: Message, state: FSMContext):
 
 async def admin_callback(call: CallbackQuery, state: FSMContext):
     if not is_admin(call.from_user.id):
-        await call.answer("No rights", show_alert=True)
+        await call.answer(t("no_rights"), show_alert=True)
         return
 
     action = call.data.split(":", 1)[1] if ":" in call.data else "home"
@@ -1728,32 +1752,25 @@ async def admin_callback(call: CallbackQuery, state: FSMContext):
     elif action == "mail":
         await state.set_state(CatchMessageState.message)
         await call.message.edit_text(
-            "Send the message to broadcast — text, photo, video or animation.\n"
-            "Formatting is preserved.",
+            t("adm_mail_prompt"),
             reply_markup=admin_back_kb(cancel=True),
         )
     elif action == "balance":
         await state.set_state(AdminState.set_balance)
         await call.message.edit_text(
-            f"{tge('gem', '💎')} <b>Set balance</b>\n\n"
-            "Send: <code>user_id amount</code>\n"
-            "Example: <code>123456789 500</code>\n\n"
-            "The balance is set to exactly that value (not added).\n"
-            "Send <code>user_id</code> alone to just look it up.",
+            t("adm_balance_prompt", icon=tge('gem', '💎')),
             reply_markup=admin_back_kb(cancel=True),
         )
     elif action == "ban":
         await state.set_state(AdminState.ban)
         await call.message.edit_text(
-            f"{tge('ban', '🔨')} <b>Ban user</b>\n\n"
-            "Send the <code>user_id</code> to ban in the channel.",
+            t("adm_ban_prompt", icon=tge('ban', '🔨')),
             reply_markup=admin_back_kb(cancel=True),
         )
     elif action == "refund":
         await state.set_state(AdminState.refund)
         await call.message.edit_text(
-            "↩️ <b>Refund</b>\n\n"
-            "Send a <code>payment_id</code> or a <code>charge_id</code>.",
+            t("adm_refund_prompt"),
             reply_markup=admin_back_kb(cancel=True),
         )
     else:
@@ -1769,7 +1786,7 @@ async def _admin_prompt_guard(message: Message, state: FSMContext) -> bool:
         return False
     if (message.text or "").strip() == "/cancel":
         await state.clear()
-        await message.answer("Cancelled.", reply_markup=admin_kb())
+        await message.answer(t("cancelled"), reply_markup=admin_kb())
         return False
     return True
 
@@ -1783,7 +1800,7 @@ async def admin_set_balance_input(message: Message, state: FSMContext):
         target_id = int(parts[0])
     except (IndexError, ValueError):
         await message.answer(
-            "Send <code>user_id amount</code>, or <code>user_id</code> to look it up.",
+            t("adm_balance_hint"),
             reply_markup=admin_back_kb(cancel=True),
         )
         return
@@ -1791,7 +1808,7 @@ async def admin_set_balance_input(message: Message, state: FSMContext):
     if len(parts) == 1:
         await state.clear()
         await message.answer(
-            f"User <code>{target_id}</code>\nBalance: <b>{get_balance(target_id)} ⭐</b>",
+            t("adm_user_balance", uid=target_id, balance=get_balance(target_id)),
             reply_markup=admin_kb(),
         )
         return
@@ -1799,27 +1816,26 @@ async def admin_set_balance_input(message: Message, state: FSMContext):
     try:
         amount = int(parts[1])
     except ValueError:
-        await message.answer("The amount must be a number.", reply_markup=admin_back_kb(cancel=True))
+        await message.answer(t("adm_amount_nan"), reply_markup=admin_back_kb(cancel=True))
         return
     if amount < 0:
-        await message.answer("The amount can't be negative.", reply_markup=admin_back_kb(cancel=True))
+        await message.answer(t("adm_amount_negative"), reply_markup=admin_back_kb(cancel=True))
         return
 
     before = get_balance(target_id)
     new_balance = db.set_balance(target_id, amount, ref=f"admin:{message.from_user.id}")
     await state.clear()
     if new_balance < 0:
-        await message.answer("Couldn't update the balance. Check the logs.", reply_markup=admin_kb())
+        await message.answer(t("adm_balance_failed"), reply_markup=admin_kb())
         return
 
     await message.answer(
-        f"{tge('check', '✅')} Balance of <code>{target_id}</code>: "
-        f"{before} ⭐ → <b>{new_balance} ⭐</b>",
+        t("adm_balance_set", icon=tge('check', '✅'), uid=target_id, before=before, balance=new_balance),
         reply_markup=admin_kb(),
     )
     try:
         await message.bot.send_message(
-            target_id, f"Your balance was updated by an admin.\nBalance: {new_balance} ⭐"
+            target_id, t("balance_set_by_admin", lang=i18n.user_lang(target_id), balance=new_balance)
         )
     except Exception as e:
         print(f"Balance notice to {target_id} failed: {e}")
@@ -1832,21 +1848,21 @@ async def admin_ban_input(message: Message, state: FSMContext):
     try:
         target_id = int((message.text or "").split()[0])
     except (IndexError, ValueError):
-        await message.answer("Send a numeric <code>user_id</code>.", reply_markup=admin_back_kb(cancel=True))
+        await message.answer(t("adm_uid_numeric"), reply_markup=admin_back_kb(cancel=True))
         return
 
     if not config.channel_id:
         await state.clear()
-        await message.answer("CHANNEL_ID isn't configured, nothing to ban from.", reply_markup=admin_kb())
+        await message.answer(t("adm_no_channel"), reply_markup=admin_kb())
         return
 
     await state.clear()
     try:
         await message.bot.ban_chat_member(chat_id=config.channel_id, user_id=target_id)
-        await message.answer(f"{tge('ban', '🔨')} User <code>{target_id}</code> banned.", reply_markup=admin_kb())
+        await message.answer(t("adm_user_banned", icon=tge('ban', '🔨'), uid=target_id), reply_markup=admin_kb())
     except Exception as e:
         print(f"Admin ban error: {e}")
-        await message.answer(f"Ban failed: {html.escape(str(e))}", reply_markup=admin_kb())
+        await message.answer(t("adm_ban_failed", error=html.escape(str(e))), reply_markup=admin_kb())
 
 
 async def admin_refund_input(message: Message, state: FSMContext):
@@ -1855,7 +1871,7 @@ async def admin_refund_input(message: Message, state: FSMContext):
 
     transaction_id = (message.text or "").strip().split()[0] if (message.text or "").strip() else ""
     if not transaction_id:
-        await message.answer("Send a payment id or charge id.", reply_markup=admin_back_kb(cancel=True))
+        await message.answer(t("adm_refund_hint"), reply_markup=admin_back_kb(cancel=True))
         return
 
     rec = None
@@ -1872,13 +1888,13 @@ async def admin_refund_input(message: Message, state: FSMContext):
 async def start_mail(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
-    await message.answer("Send a message to forward to all users\n/cancel to cancel.")
+    await message.answer(t("mail_start"))
     await state.set_state(CatchMessageState.message)
 
 async def confirm_mail(message: Message, state: FSMContext):
     await state.clear()
     if message.text == "/cancel":
-        await message.answer(f"{tge('no', '❌')} Denied!")
+        await message.answer(t("mail_denied", icon=tge('no', '❌')))
         return
     txt = message.html_text
     file_id = None
@@ -1900,16 +1916,16 @@ async def confirm_mail(message: Message, state: FSMContext):
     await state.update_data(txt=txt)
     await state.update_data(file_id=file_id)
     await state.update_data(m_type=m_type)
-    await message.answer("Send message to all users?", reply_markup=confirm_mail_kb())
+    await message.answer(t("mail_confirm"), reply_markup=confirm_mail_kb())
 
 async def mailer(call: CallbackQuery, state: FSMContext):
     if not is_admin(call.from_user.id):
-        await call.answer("No rights", show_alert=True)
+        await call.answer(t("no_rights"), show_alert=True)
         return
     _, res = call.data.split(":")
     if res == "0":
         await call.message.delete()
-        await call.message.answer("Canceled")
+        await call.message.answer(t("mail_canceled"))
         await state.clear()
         return
     data = await state.get_data()
@@ -1963,7 +1979,7 @@ async def mailer(call: CallbackQuery, state: FSMContext):
                 success += 1
             except:
                 bad += 1
-    await call.message.answer(f"Success: {success}\nBad: {bad}")
+    await call.message.answer(t("mail_result", success=success, bad=bad))
 
 async def inline_query_handler(query: InlineQuery, state: FSMContext):
     q = (query.query or '').strip()
@@ -1972,9 +1988,9 @@ async def inline_query_handler(query: InlineQuery, state: FSMContext):
     if not m:
         result = InlineQueryResultArticle(
             id='help',
-            title='Paste a link to download',
-            description='Example: https://youtube.com/watch?v=... or other supported link',
-            input_message_content=InputTextMessageContent(message_text='Paste a link to download')
+            title=t('inline_paste_title'),
+            description=t('inline_paste_desc'),
+            input_message_content=InputTextMessageContent(message_text=t('inline_paste_title'))
         )
         await query.answer([result], cache_time=5, is_personal=True)
         return
@@ -2021,7 +2037,7 @@ async def inline_query_handler(query: InlineQuery, state: FSMContext):
     
     deeplink = f"https://t.me/{bot_username}?start={token}"
     kb_builder = InlineKeyboardBuilder()
-    kb_builder.row(ikb("Open bot to download", url=deeplink, style="primary"))
+    kb_builder.row(ikb(t("btn_open_bot"), url=deeplink, style="primary"))
     pm_kb = kb_builder.as_markup()
 
     caption_text = title
@@ -2037,8 +2053,8 @@ async def inline_query_handler(query: InlineQuery, state: FSMContext):
         result = InlineQueryResultArticle(
             id='parsed',
             title=title,
-            description='Open bot to download',
-            input_message_content=InputTextMessageContent(message_text='Tap the button below to open the bot and choose quality.'),
+            description=t('btn_open_bot'),
+            input_message_content=InputTextMessageContent(message_text=t('inline_tap')),
             reply_markup=pm_kb
         )
     await query.answer([result], cache_time=0, is_personal=True)
@@ -2053,9 +2069,9 @@ async def check_subscription(call: CallbackQuery):
                     await call.message.delete()
                 except Exception:
                     pass
-                await call.answer("Subscription confirmed. Send the link or tap the quality again.", show_alert=True)
+                await call.answer(t("sub_confirmed_group"), show_alert=True)
             elif status == subscription.NOT_SUBSCRIBED:
-                await call.answer("Subscribe to the channel to download here", show_alert=True)
+                await call.answer(t("sub_needed_group"), show_alert=True)
             else:
                 await call.answer()
             return
@@ -2068,7 +2084,7 @@ async def check_subscription(call: CallbackQuery):
                     await call.message.delete()
                 except Exception:
                     pass
-                await send_start_message(call.message)
+                await send_start_message(call.message, user_id=call.from_user.id)
             else:
                 await call.answer()
             return
@@ -2081,11 +2097,11 @@ async def check_subscription(call: CallbackQuery):
                     await call.message.delete()
                 except Exception:
                     pass
-                await send_start_message(call.message)
+                await send_start_message(call.message, user_id=call.from_user.id)
             else:
                 await call.answer()
         else:
-            await call.answer("Subscribe to the channel to use the bot", show_alert=True)
+            await call.answer(t("sub_needed"), show_alert=True)
     except Exception as e:
         if call.message and getattr(call.message.chat, 'type', 'private') in ("group", "supergroup"):
             try:
@@ -2094,7 +2110,7 @@ async def check_subscription(call: CallbackQuery):
                 pass
         else:
             try:
-                await call.answer("Failed to check subscription. Please try again later.", show_alert=True)
+                await call.answer(t("sub_check_failed"), show_alert=True)
             except Exception:
                 pass
         print(f"check_subscription error: {e}")
@@ -2103,20 +2119,20 @@ async def ban_user(call: CallbackQuery):
     """Ban user from the channel using callback data ban:<user_id>. Only admins allowed."""
     try:
         if not is_admin(call.from_user.id):
-            await call.answer("No rights", show_alert=True)
+            await call.answer(t("no_rights"), show_alert=True)
             return
         _, user_id_str = call.data.split(":", 1)
         target_id = int(user_id_str)
         await call.bot.ban_chat_member(chat_id=config.channel_id, user_id=target_id)
         try:
-            await call.message.edit_text(f"User <code>{target_id}</code> banned", disable_web_page_preview=True)
+            await call.message.edit_text(t("user_banned", uid=target_id), disable_web_page_preview=True)
         except Exception:
-            await call.message.answer(f"User <code>{target_id}</code> banned")
-        await call.answer("Banned")
+            await call.message.answer(t("user_banned", uid=target_id))
+        await call.answer(t("banned"))
     except Exception as e:
         print(f"Ban error: {e}")
         try:
-            await call.answer("Ban failed", show_alert=True)
+            await call.answer(t("ban_failed"), show_alert=True)
         except Exception:
             pass
 
@@ -2129,7 +2145,7 @@ async def cancel_download_command(message: Message, state: FSMContext):
     active_downloads = db.get_active_downloads(user_id)
     
     if not active_downloads:
-        await message.answer("You have no active downloads to cancel.")
+        await message.answer(t("no_active_downloads"))
         return
     
     # Создаем клавиатуру с активными загрузками
@@ -2152,7 +2168,7 @@ async def cancel_download_command(message: Message, state: FSMContext):
         )
     
     await message.answer(
-        "Select a download to cancel:",
+        t("select_cancel"),
         reply_markup=keyboard_builder.as_markup()
     )
 
@@ -2166,13 +2182,13 @@ async def cancel_download_callback(call: CallbackQuery, state: FSMContext):
         # Получаем информацию о загрузке
         download_info = db.get_download_by_id(download_id)
         if not download_info:
-            await call.answer("Download not found or already finished.", show_alert=True)
+            await call.answer(t("dl_not_found"), show_alert=True)
             return
         
         # Проверяем, что пользователь отменяет свою загрузку
         user_id = call.from_user.id
         if download_info[1] != user_id:  # user_id field
-            await call.answer("You cannot cancel someone else's download.", show_alert=True)
+            await call.answer(t("not_your_download"), show_alert=True)
             return
         
         # Пытаемся отменить загрузку
@@ -2184,11 +2200,11 @@ async def cancel_download_callback(call: CallbackQuery, state: FSMContext):
             if call.message:
                 try:
                     await call.message.edit_text(
-                        f"{tge('check', '✅')} {safe_msg}\n\nDownload canceled.",
+                        f"{tge('check', '✅')} {safe_msg}\n\n{t('download_canceled')}",
                         reply_markup=None
                     )
                 except Exception:
-                    await call.message.answer(f"{tge('check', '✅')} {safe_msg}\n\nDownload canceled.")
+                    await call.message.answer(f"{tge('check', '✅')} {safe_msg}\n\n{t('download_canceled')}")
             else:
                 await call.answer(f"{tge('check', '✅')} {safe_msg}", show_alert=True)
             
@@ -2196,14 +2212,14 @@ async def cancel_download_callback(call: CallbackQuery, state: FSMContext):
             db.set_work(user_id, 0)
         else:
             if call.message:
-                await call.message.answer(f"{tge('no', '❌')} Failed to cancel download: {safe_msg}")
+                await call.message.answer(f"{tge('no', '❌')} {t('cancel_failed', error=safe_msg)}")
             else:
-                await call.answer(f"{tge('no', '❌')} Failed to cancel download: {safe_msg}", show_alert=True)
+                await call.answer(f"{tge('no', '❌')} {t('cancel_failed', error=safe_msg)}", show_alert=True)
         
     except Exception as e:
         print(f"Error in cancel_download_callback: {e}")
         try:
-            await call.answer("An error occurred while canceling the download.", show_alert=True)
+            await call.answer(t("cancel_error"), show_alert=True)
         except Exception:
             pass
 
@@ -2240,6 +2256,7 @@ async def refund_interrupted_downloads(bot: Bot) -> None:
         return
 
     for download_id, user_id, chat_id, payment_ref in rows:
+        i18n.set_current(i18n.user_lang(user_id))
         try:
             note, settled = auto_refund_payment(payment_ref)
         except Exception as e:
@@ -2253,10 +2270,11 @@ async def refund_interrupted_downloads(bot: Bot) -> None:
         try:
             await bot.send_message(
                 chat_id or user_id,
-                f"Your download was interrupted when the bot restarted.{note}",
+                t("interrupted", note=note),
             )
         except Exception as e:
             print(f"Interrupted refund notice failed for {user_id}: {e}")
+    i18n.set_current(i18n.DEFAULT_LANG)
 
 
 async def main():
@@ -2290,8 +2308,13 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.message.middleware(ExistsUserMiddleware())
     dp.message.middleware(ThrottlingMiddleware())
+    dp.message.middleware(I18nMiddleware())
+    dp.callback_query.middleware(I18nMiddleware())
+    dp.inline_query.middleware(I18nMiddleware())
+    dp.pre_checkout_query.middleware(I18nMiddleware())
 
     dp.message.register(welcome, Command(commands="start"))
+    dp.message.register(settings_command, Command(commands=["settings", "language", "lang"]))
     dp.message.register(admin_panel_command, Command(commands=["admin", "panel"]))
     dp.message.register(start_mail, Command(commands="mail"))
     dp.message.register(admin_do_refund, Command(commands="dorefund"))
@@ -2306,6 +2329,8 @@ async def main():
     dp.message.register(confirm_mail, CatchMessageState.message)
     dp.message.register(cancel_download_command, Command(commands="cancel"))
     dp.callback_query.register(admin_callback, F.data.startswith("admin:"))
+    dp.callback_query.register(settings_callback, F.data.startswith("settings:"))
+    dp.callback_query.register(language_callback, F.data.startswith("lang:"))
     dp.callback_query.register(mailer, F.data.startswith("mailer"))
     dp.callback_query.register(youtube_download, F.data.startswith("youtube_download"))
     dp.callback_query.register(refund_handler, F.data.startswith("refund:"))
